@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+"""pi-ops: chat tools for Claude Code chats in Rex (compact, helper, restart, sweep, broadcast, status, watch, quotes, snapshot, resume).
+
+Installed as ~/.local/bin/pi-ops with its package in ~/.local/share/pi-ops/pi_ops (workbench deploy, or
+`workbench install --pick pi-ops`). Settings: ~/.config/pi-ops/config.json (see config.example.json).
+Each run writes one log under ~/.local/state/pi-ops/logs/ and prints one line per outcome.
+Exit status: 0 when every outcome is ok, 1 otherwise.
+"""
+
+import argparse
+import os
+import sys
+
+
+def package_root():
+    """The folder holding pi_ops: beside bin/ in a checkout, else the installed copy."""
+    checkout = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    if os.path.isfile(os.path.join(checkout, "pi_ops", "core.py")):
+        return checkout
+    return os.path.expanduser("~/.local/share/pi-ops")
+
+
+sys.path.insert(0, package_root())
+
+from pi_ops import broadcast, compact, config, core, helper, quotes, restart, resume, snapshot, status, sweep, watch  # noqa: E402
+
+
+def parse_duration(text):
+    """Return seconds for values like 90, 20m, 6h."""
+    units = {"s": 1, "m": 60, "h": 3600}
+    return float(text[:-1]) * units[text[-1]] if text[-1] in units else float(text)
+
+
+def main(argv=None):
+    """Parse arguments and run one tool."""
+    ap = argparse.ArgumentParser(prog="pi-ops", description=__doc__.split("\n")[0])
+    ap.add_argument("--session", default="", help="Rex session to address (default: the session holding $REX_BLOCK)")
+    ap.add_argument("--config", help="settings file (default: $PI_OPS_CONFIG, else ~/.config/pi-ops/config.json)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    c = sub.add_parser("compact", help="compact a chat and continue it")
+    c.add_argument("block")
+    c.add_argument("--focus", required=True, help="what to keep (400 characters at most)")
+    c.add_argument("--continue", dest="cont", required=True, help="the continuation message")
+    c.add_argument("--handoff", help="ask the chat to write its handoff first (text of the ask)")
+
+    h = sub.add_parser("helper", help="start, read or close a Rex-thread helper")
+    hs = h.add_subparsers(dest="verb", required=True)
+    hst = hs.add_parser("start")
+    hst.add_argument("--work", required=True)
+    hst.add_argument("--brief", required=True, help="absolute path of the brief file")
+    hst.add_argument("--model")
+    hst.add_argument("--effort")
+    hst.add_argument("--main", action="store_true", help="a work's main thread: Remote Control on")
+    hrd = hs.add_parser("read")
+    hrd.add_argument("block")
+    hrd.add_argument("--work", help="work name, to read its status file")
+    hcl = hs.add_parser("close")
+    hcl.add_argument("block")
+    hcl.add_argument("--work", required=True)
+    hcl.add_argument("--path", action="append", help="the helper's own path (repeatable); other files in the repo are not checked")
+
+    r = sub.add_parser("restart", help="restart chats on the same session")
+    r.add_argument("blocks", nargs="+")
+    r.add_argument("--model")
+    r.add_argument("--effort")
+    r.add_argument("--note", help="a message to send once the chat is back")
+
+    s = sub.add_parser("sweep", help="rename chats or list stale ones")
+    ss = s.add_subparsers(dest="verb", required=True)
+    sr = ss.add_parser("rename")
+    sr.add_argument("--map", required=True, help="JSON file: {block: title}")
+    sst = ss.add_parser("stale")
+    sst.add_argument("--days", type=int, default=14)
+
+    b = sub.add_parser("broadcast", help="send one rule to each named chat")
+    b.add_argument("--rule", required=True, help="file holding the rule text")
+    b.add_argument("--given-at", required=True, help="when the user gave the rule, e.g. 2026-12-07T06:00Z")
+    b.add_argument("--to", nargs="+", required=True)
+    b.add_argument("--close-forms", action="store_true")
+    b.add_argument("--record", action="store_true", help="append a record line to the configured record file")
+
+    sub.add_parser("status", help="waiting items from the status files")
+
+    w = sub.add_parser("watch", help="report when a pane finishes or stalls")
+    w.add_argument("block")
+    w.add_argument("--expect", default="")
+    w.add_argument("--stall", default="20m")
+    w.add_argument("--deadline", default="6h")
+
+    qt = sub.add_parser("quotes", help="run the configured quote checker for one work")
+    qt.add_argument("--work", help="graph work, e.g. w-docs")
+    qt.add_argument("--rec")
+
+    sn = sub.add_parser("snapshot", help="record the running chats for resume (run by the pi-ops-snapshot timer)")
+    sn.add_argument("--out", help="default: <state_dir>/chats.json")
+
+    rs = sub.add_parser("resume", help="resume the chats in the snapshot that are not running (run at boot)")
+    rs.add_argument("--snapshot", help="default: <state_dir>/chats.json")
+    rs.add_argument("--into", help="a block or session id to put every chat in; default: one Rex session per work")
+    rs.add_argument("--only", nargs="*", default=[], help="titles to resume; default all")
+    rs.add_argument("--skip", nargs="*", default=[], help="titles not to resume")
+
+    a = ap.parse_args(argv)
+    core.CONFIG = config.load(a.config)
+    core.SESSION = a.session
+    tool = a.cmd if a.cmd != "helper" else "helper-" + a.verb
+    if a.cmd == "sweep":
+        tool = "sweep-" + a.verb
+    log = core.Log(tool, quiet=a.cmd == "snapshot")  # the snapshot runs every 2 minutes: no log file
+    ok_all = True
+
+    def out(ok, line):
+        nonlocal ok_all
+        ok_all &= ok
+        log(("ok " if ok else "FAIL ") + line, out=True)
+
+    try:
+        if a.cmd == "compact":
+            ok, line = compact.run(a.block, a.focus, a.cont, a.handoff, log)
+            out(ok, line)
+        elif a.cmd == "helper" and a.verb == "start":
+            ok, line, _ = helper.start(a.work, a.brief, a.model, a.effort, a.main, log)
+            out(ok, line)
+        elif a.cmd == "helper" and a.verb == "read":
+            log(helper.read(a.block, a.work), out=True)
+        elif a.cmd == "helper" and a.verb == "close":
+            ok, line = helper.close(a.block, a.work, log, a.path)
+            out(ok, line)
+        elif a.cmd == "restart":
+            for block in a.blocks:
+                ok, line = restart.run(block, a.note, a.model, a.effort, log)
+                out(ok, line)
+        elif a.cmd == "sweep" and a.verb == "rename":
+            import json
+            for line in sweep.rename(json.load(open(a.map)), log):
+                out(not line.endswith(("held: ", "not idle in 1800 s; not renamed")) and "held" not in line, line)
+        elif a.cmd == "sweep" and a.verb == "stale":
+            import time
+            for mtime, path in sweep.stale(a.days):
+                log(f"stale {time.strftime('%Y-%m-%d', time.gmtime(mtime))} {path}", out=True)
+        elif a.cmd == "broadcast":
+            rule = open(a.rule, encoding="utf8").read().strip()
+            results = broadcast.run(a.to, rule, a.given_at, a.close_forms, log)
+            for block, ticked, line in results:
+                out(ticked, f"[{'x' if ticked else ' '}] {block}: {line}")
+            if a.record:
+                import json
+                import time
+                path = core.cfg()["record_file"]
+                record = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "kind": "broadcast",
+                          "by": "pi-ops", "what": f"rule sent to {len(results)} chats, received {sum(t for _, t, _ in results)}",
+                          "quote": rule, "chats": [{"block": b, "received": t, "outcome": l} for b, t, l in results]}
+                os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+                with open(path, "a", encoding="utf8") as handle:
+                    handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+                log("record line written to", path)
+        elif a.cmd == "status":
+            for work, items in status.waiting_items():
+                log(f"{work}", out=True)
+                for item in items:
+                    log(f"  {item}", out=True)
+        elif a.cmd == "watch":
+            verdict, detail = watch.run(a.block, a.expect, parse_duration(a.stall), parse_duration(a.deadline), log)
+            out(verdict == "done", f"{verdict}: {detail}")
+        elif a.cmd == "quotes":
+            ok, line = quotes.run(a.work, a.rec, log)
+            out(ok, line)
+        elif a.cmd == "snapshot":
+            path = a.out or os.path.join(core.cfg()["state_dir"], "chats.json")
+            chats = snapshot.running()
+            out(True, f"{len(chats)} chats written to {path}" if snapshot.write(chats, path)
+                else "no chats running; the snapshot was kept as it was")
+        elif a.cmd == "resume":
+            path = a.snapshot or os.path.join(core.cfg()["state_dir"], "chats.json")
+            for ok, line in resume.run(path, a.into, a.only, a.skip, log):
+                out(ok, line)
+    except core.Held as why:
+        out(False, str(why))
+    log("end", "all ok" if ok_all else "some outcomes not ok")
+    return 0 if ok_all else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

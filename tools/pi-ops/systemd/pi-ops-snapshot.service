@@ -1,0 +1,7 @@
+[Unit]
+Description=pi-ops: record which Claude chats are running
+After=pi-ops-resume.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I %h/.local/bin/pi-ops snapshot

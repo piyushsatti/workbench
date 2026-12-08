@@ -1,0 +1,74 @@
+{
+  "files": [
+    {
+      "src": "bin/pi-ops",
+      "dest": "~/.local/bin/pi-ops",
+      "mode": "0755"
+    },
+    {
+      "src": "pi_ops/__init__.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/__init__.py",
+      "mode": "0644"
+    },
+    {
+      "src": "pi_ops/broadcast.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/broadcast.py",
+      "mode": "0644"
+    },
+    {
+      "src": "pi_ops/compact.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/compact.py",
+      "mode": "0644"
+    },
+    {
+      "src": "pi_ops/config.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/config.py",
+      "mode": "0644"
+    },
+    {
+      "src": "pi_ops/core.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/core.py",
+      "mode": "0644"
+    },
+    {
+      "src": "pi_ops/helper.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/helper.py",
+      "mode": "0644"
+    },
+    {
+      "src": "pi_ops/quotes.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/quotes.py",
+      "mode": "0644"
+    },
+    {
+      "src": "pi_ops/restart.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/restart.py",
+      "mode": "0644"
+    },
+    {
+      "src": "pi_ops/resume.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/resume.py",
+      "mode": "0644"
+    },
+    {
+      "src": "pi_ops/snapshot.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/snapshot.py",
+      "mode": "0644"
+    },
+    {
+      "src": "pi_ops/status.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/status.py",
+      "mode": "0644"
+    },
+    {
+      "src": "pi_ops/sweep.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/sweep.py",
+      "mode": "0644"
+    },
+    {
+      "src": "pi_ops/watch.py",
+      "dest": "~/.local/share/pi-ops/pi_ops/watch.py",
+      "mode": "0644"
+    }
+  ]
+}

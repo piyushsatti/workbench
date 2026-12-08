@@ -1,0 +1,23 @@
+{
+  "workdir": "~/Work",
+  "status_dir": "{workdir}/sessions",
+  "host": "box",
+  "protected": ["block:00000000-0000-0000-0000-000000000000"],
+  "pane_check": "~/.local/bin/rex-pane-check",
+  "speaker": "This is the user.",
+  "state_dir": "~/.local/state/pi-ops",
+  "record_file": "",
+  "resume": {
+    "base_flags": ["--permission-mode", "auto"],
+    "first": ["box:main"],
+    "layout": {"box:main": ["box", "main"], "box:docs.review": ["docs", "docs.review"]},
+    "before": [["docker", "start", "my-database"]]
+  },
+  "quotes": {
+    "checker": "~/Work/checks/quotes_verify.py",
+    "graph": "~/Work/graph/claims.cg",
+    "inventory": "~/Work/research/inventory.md",
+    "remap_from": "/Users/me/.claude/projects",
+    "projects": "~/.claude/projects"
+  }
+}

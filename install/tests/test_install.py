@@ -17,6 +17,7 @@ sys.path.insert(0, str(HERE))
 import steps
 from adapters import SYSTEMS, Action, Unsupported, detect
 from adapters.arch import Arch
+from adapters.fedora import Fedora
 from adapters.macos import Macos
 from adapters.ubuntu import Ubuntu
 
@@ -24,12 +25,15 @@ import install
 
 CATALOG = install.load_catalog()
 APT_TXT = install.REPO / "setup/workstation/profiles/ubuntu-26.04/apt.txt"
-MANAGERS = {"macos": {"brew", "cask"}, "ubuntu": {"apt"}, "arch": {"pacman", "aur"}}
+MANAGERS = {"macos": {"brew", "cask"}, "ubuntu": {"apt"}, "arch": {"pacman", "aur"}, "fedora": {"dnf"}}
 
 UBUNTU = 'NAME="Ubuntu"\nID=ubuntu\nVERSION_ID="26.04"\n'
 ARCH = 'NAME="Arch Linux"\nID=arch\n'
 ENDEAVOUR = 'NAME="EndeavourOS"\nID=endeavouros\nID_LIKE=arch\n'
-FEDORA = 'NAME="Fedora Linux"\nID=fedora\nPRETTY_NAME="Fedora Linux 43"\n'
+FEDORA = 'NAME="Fedora Linux"\nID=fedora\nPRETTY_NAME="Fedora Linux 44"\n'
+NOBARA = 'NAME="Nobara Linux"\nID=nobara\nID_LIKE="rhel centos fedora"\n'
+ULTRAMARINE = 'NAME="Ultramarine Linux"\nID=ultramarine\nID_LIKE=fedora\n'
+ROCKY = 'NAME="Rocky Linux"\nID="rocky"\nID_LIKE="rhel centos fedora"\nPRETTY_NAME="Rocky Linux 10"\n'
 
 
 class CatalogTests(unittest.TestCase):
@@ -129,6 +133,8 @@ class DetectTests(unittest.TestCase):
         self.assertEqual(self.detect(UBUNTU), ("ubuntu", None))
         self.assertEqual(self.detect(ARCH), ("arch", None))
         self.assertEqual(self.detect(ENDEAVOUR), ("arch", None))
+        self.assertEqual(self.detect(FEDORA), ("fedora", None))
+        self.assertEqual(self.detect(ULTRAMARINE), ("fedora", None))
 
     def test_omarchy_by_command_or_folder(self):
         self.assertEqual(self.detect(ARCH, lambda name: "/usr/bin/x" if name == "omarchy-pkg-add" else None),
@@ -137,8 +143,10 @@ class DetectTests(unittest.TestCase):
         self.assertEqual(self.detect(ARCH), ("arch", "omarchy"))
 
     def test_unsupported(self):
-        with self.assertRaisesRegex(Unsupported, "Fedora Linux 43"):
-            self.detect(FEDORA)
+        with self.assertRaisesRegex(Unsupported, "Rocky Linux 10"):
+            self.detect(ROCKY)
+        with self.assertRaises(Unsupported):
+            self.detect(NOBARA)
         with self.assertRaises(Unsupported):
             detect("Windows")
 
@@ -227,6 +235,126 @@ class AdapterTests(unittest.TestCase):
 
     def test_ubuntu_upgrade_only_upgrades(self):
         self.assertIn("--only-upgrade", Ubuntu().upgrade({"apt": ["git"]})[1].argv)
+
+    def test_fedora_installs_and_upgrades_with_dnf(self):
+        action = Fedora().install("dnf", ["git", "tmux"])[0]
+        self.assertEqual(action.argv, ["dnf", "--assumeyes", "install", "git", "tmux"])
+        self.assertTrue(action.sudo)
+        self.assertEqual(Fedora().upgrade({"dnf": ["git"]})[0].argv, ["dnf", "--assumeyes", "upgrade", "git"])
+        self.assertEqual(Fedora().upgrade({}), [])
+        self.assertEqual(Fedora().prepare(), [])
+
+    def test_fedora_asks_rpm_for_each_capability(self):
+        def fake(argv, **kwargs):
+            return mock.Mock(returncode=0 if argv[-1] in ("git", "nodejs") else 1)
+        with mock.patch("shutil.which", lambda name: "/usr/bin/rpm"), mock.patch("subprocess.run", fake):
+            self.assertEqual(Fedora().installed("dnf", ["git", "nodejs", "tmux"]), {"git", "nodejs"})
+
+    def test_fedora_counts_another_node_stream_as_installed(self):
+        def fake(argv, **kwargs):
+            return mock.Mock(returncode=0 if argv[-1] == "/usr/bin/node" else 1)
+        with mock.patch("shutil.which", lambda name: "/usr/bin/rpm"), mock.patch("subprocess.run", fake):
+            self.assertEqual(Fedora().installed("dnf", ["nodejs", "npm"]), {"nodejs"})
+
+
+class FedoraCatalogTests(unittest.TestCase):
+    def test_tools_bundle_on_fedora_skips_what_fedora_lacks(self):
+        selection = install.resolve(CATALOG, "fedora", ["tools"])
+        self.assertEqual({n for n, _ in selection.unavailable}, {"starship", "ghostty", "vscode"})
+        dnf = install.packages(CATALOG, "fedora", selection.items)["dnf"]
+        self.assertIn("fd-find", dnf)
+        self.assertEqual(len(dnf), len(set(dnf)))
+
+    def test_every_ubuntu_package_item_has_a_fedora_entry_or_is_listed_as_missing(self):
+        missing = {"starship", "ghostty", "vscode"}
+        for name, item in CATALOG["items"].items():
+            if "ubuntu" in item and name not in missing:
+                self.assertIn("fedora", item, name)
+
+
+class NewItemTests(unittest.TestCase):
+    def context(self, system, items, adapter, which=lambda name: None):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        return steps.Context(install.REPO, temp.name, system, None, adapter, items, which)
+
+    def plan(self, system, picks, adapter, **patches):
+        selection = install.resolve(CATALOG, system, picks=picks)
+        ctx = self.context(system, selection.items, adapter)
+        with mock.patch.object(steps, "DNF_REPOS", "/nonexistent"), \
+                mock.patch.object(steps, "configured", lambda folder, needle: False), \
+                mock.patch.object(steps.Path, "is_dir", lambda self: True), \
+                mock.patch.object(steps.subprocess, "run", return_value=mock.Mock(stdout="disabled")):
+            return selection, install.plan(CATALOG, system, selection, adapter, ctx, check_installed=False)
+
+    def test_tailscale_and_rex_on_fedora(self):
+        selection, (actions, notes) = self.plan("fedora", ["tailscale", "rex"], Fedora())
+        labels = [a.label for a in actions]
+        self.assertEqual(selection.items, ["rex", "tailscale"])
+        self.assertEqual(labels[:2], ["add Rex (preview) dnf repository (key fingerprint checked)",
+                                      "add Tailscale stable dnf repository (key fingerprint checked)"])
+        self.assertEqual(labels[2], "dnf install rex tailscale")
+        self.assertEqual(labels[3], "systemctl enable --now tailscaled")
+        self.assertTrue(any("sudo tailscale up" in n for n in notes))
+
+    def test_rex_elsewhere_is_a_note(self):
+        selection, (actions, notes) = self.plan("ubuntu", ["rex"], Ubuntu())
+        self.assertEqual(selection.items, ["rex"])
+        self.assertEqual([a.label for a in actions], ["apt-get update"])
+        self.assertTrue(any("superlogical.com" in n for n in notes))
+
+    def test_tailscale_on_ubuntu_adds_the_repository_first(self):
+        _, (actions, _) = self.plan("ubuntu", ["tailscale"], Ubuntu())
+        labels = [a.label for a in actions]
+        self.assertEqual(labels[1], "add tailscale's apt repository (key fingerprint checked)")
+        self.assertEqual(labels[2], "apt-get install tailscale")
+
+    def test_a_running_service_is_not_enabled_again(self):
+        ctx = self.context("fedora", ["tailscale"], Fedora())
+        answers = iter(["enabled", "active"])
+        with mock.patch.object(steps.Path, "is_dir", lambda self: True), \
+                mock.patch.object(steps.subprocess, "run", lambda *a, **k: mock.Mock(stdout=next(answers))):
+            self.assertEqual(steps.enable_service(ctx, "tailscaled"), [])
+        self.assertIn("already enabled", ctx.notes[0])
+
+    def test_tailscale_on_macos_is_the_cask(self):
+        selection = install.resolve(CATALOG, "macos", picks=["tailscale"])
+        self.assertEqual(install.packages(CATALOG, "macos", selection.items), {"cask": ["tailscale-app"]})
+
+    def test_a_configured_repository_is_left_alone(self):
+        ctx = self.context("fedora", ["rex"], Fedora())
+        with mock.patch.object(steps, "configured", lambda folder, needle: True):
+            self.assertEqual(steps.signed_repo(ctx, "rex"), [])
+        self.assertIn("already configured", ctx.notes[0])
+
+    def test_a_key_with_the_wrong_fingerprint_is_refused(self):
+        with mock.patch.object(steps, "key_fingerprints", lambda key, env: ["0" * 40]), \
+                mock.patch("urllib.request.urlopen", mock.mock_open(read_data=b"key")), \
+                tempfile.TemporaryDirectory() as temp, \
+                self.assertRaisesRegex(RuntimeError, "repository not added"):
+            steps.fetch_checked_key("https://example.invalid/key", "A" * 40, temp)
+
+    def test_pi_ops_copies_its_install_json_files(self):
+        ctx = self.context("fedora", ["pi-ops"], Fedora())
+        action = steps.tool_files(ctx, "pi-ops")[0]
+        action.func()
+        self.assertTrue((ctx.home / ".local/bin/pi-ops").stat().st_mode & 0o100)
+        self.assertTrue((ctx.home / ".local/share/pi-ops/pi_ops/core.py").is_file())
+
+    def test_pi_ops_boot_writes_and_enables_the_units(self):
+        ctx = self.context("fedora", ["pi-ops-boot"], Fedora())
+        with mock.patch.object(steps.Path, "is_dir", lambda self: True):
+            actions = steps.pi_ops_boot(ctx)
+        actions[0].func()
+        for unit in steps.PI_OPS_UNITS:
+            self.assertIn("%h/.local/bin/pi-ops", (ctx.home / ".config/systemd/user/pi-ops-snapshot.service").read_text())
+            self.assertTrue((ctx.home / ".config/systemd/user" / unit).is_file())
+        self.assertEqual(actions[-1].argv, ["systemctl", "--user", "enable", "--now", "pi-ops-snapshot.timer"])
+        self.assertIn("enable-linger", ctx.notes[0])
+
+    def test_pi_ops_boot_is_not_offered_on_macos(self):
+        selection = install.resolve(CATALOG, "macos", picks=["pi-ops-boot"])
+        self.assertEqual([n for n, _ in selection.unavailable], ["pi-ops-boot"])
 
 
 class StateTests(unittest.TestCase):

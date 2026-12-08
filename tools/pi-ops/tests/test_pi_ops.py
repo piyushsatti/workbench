@@ -1,0 +1,453 @@
+"""pi-ops: one test class per command, plus the config and the shared core. Rex is never called: core.rex,
+core.rex_json and the sends are replaced with fakes. The live checks (start, restart, compact on a test chat) are
+recorded in VERIFIED.md.
+
+Run from the repo root: uv run python -B -m unittest discover -s tools/pi-ops/tests
+"""
+
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from pi_ops import (
+    broadcast,
+    compact,
+    config,
+    core,
+    helper,
+    quotes,
+    restart,
+    resume,
+    snapshot,
+    status,
+    sweep,
+    watch,
+)
+
+BLOCK = "block:11111111-1111-1111-1111-111111111111"
+OTHER = "block:22222222-2222-2222-2222-222222222222"
+
+
+def completed(stdout="", returncode=0):
+    return subprocess.CompletedProcess([], returncode, stdout, "")
+
+
+class Base(unittest.TestCase):
+    """Each test gets its own config: a temporary state folder and status folder, nothing protected."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.dir = Path(self.temp.name)
+        (self.dir / "sessions").mkdir()
+        path = self.dir / "config.json"
+        path.write_text(json.dumps({"workdir": str(self.dir), "state_dir": str(self.dir / "state"),
+                                    "host": "box", "protected": [OTHER], "pane_check": ""}))
+        core.CONFIG = config.load(str(path), environ={})
+        core.SESSION = ""
+        self.addCleanup(setattr, core, "CONFIG", None)
+        self.log = core.Log("test", quiet=True)
+
+
+class ConfigTests(unittest.TestCase):
+    def test_defaults_without_a_file(self):
+        cfg = config.load("/nonexistent/config.json", environ={})
+        self.assertEqual(cfg["workdir"], os.path.expanduser("~"))
+        self.assertEqual(cfg["status_dir"], os.path.expanduser("~/sessions"))
+        self.assertEqual(cfg["state_dir"], os.path.expanduser("~/.local/state/pi-ops"))
+        self.assertTrue(cfg["record_file"].endswith("pending-records.jsonl"))
+        self.assertTrue(cfg["host"])
+        self.assertEqual(cfg["protected"], set())
+
+    def test_file_overlays_and_env_adds_protected(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump({"workdir": "/w", "resume": {"first": ["a:b"]}, "protected": ["x"]}, handle)
+        self.addCleanup(os.unlink, handle.name)
+        cfg = config.load(handle.name, environ={"PI_OPS_PROTECTED": "y,z"})
+        self.assertEqual(cfg["status_dir"], "/w/sessions")
+        self.assertEqual(cfg["resume"]["first"], ["a:b"])
+        self.assertEqual(cfg["resume"]["base_flags"], [])  # nested defaults survive a partial block
+        self.assertEqual(cfg["protected"], {"x", "y", "z"})
+
+    def test_say_prefixes_the_speaker(self):
+        self.assertEqual(config.say({"speaker": "This is the lead."}, "Hello."), "This is the lead. Hello.")
+        self.assertEqual(config.say({"speaker": ""}, "Hello."), "Hello.")
+
+    def test_the_example_config_loads(self):
+        cfg = config.load(str(ROOT / "config.example.json"), environ={})
+        self.assertEqual(cfg["resume"]["layout"]["box:main"], ["box", "main"])
+
+
+class CoreTests(Base):
+    def screen(self, *lines):
+        return mock.patch.object(core, "rex", return_value=completed("\n".join(lines)))
+
+    def test_draft_drops_dim_suggestions_and_reads_typed_text(self):
+        with self.screen("● done", "─" * 20, "❯ \x1b[2mTry something\x1b[0m", "─" * 20):
+            self.assertEqual(core.draft(BLOCK), "")
+        with self.screen("─" * 20, "❯ half a\x1b[1Cmessage", "─" * 20):
+            self.assertEqual(core.draft(BLOCK), "half a message")
+
+    def test_protected_blocks_are_refused(self):
+        with self.assertRaises(core.Held):
+            core.protect(OTHER)
+        core.protect(BLOCK)
+
+    def test_chat_status_ignores_background_tasks(self):
+        records = {"records": [{"app": "claude-code", "id": "t1", "state": "working", "owner": {"pid": 7}},
+                               {"app": "claude-code", "state": "done", "owner": {"pid": 7}}]}
+        with mock.patch.object(core, "rex_json", return_value=records):
+            self.assertEqual(core.chat_status(BLOCK), {"state": "done", "pid": 7})
+            self.assertTrue(core.background_busy(BLOCK, 7))
+
+    def test_form_markers_hold_a_send(self):
+        with self.screen("Do you want to proceed?", "❯ 1. Yes"):
+            self.assertEqual(core.prompt_showing(BLOCK), "a question form is showing")
+
+    def test_send_is_held_when_not_idle_and_uses_plain_rex_without_a_guard(self):
+        with mock.patch.object(core, "state_of", return_value="working"):
+            self.assertEqual(core.send(BLOCK, "hi"), (False, "chat is working, not idle"))
+        with mock.patch.object(core, "state_of", return_value="idle"), \
+                mock.patch.object(core, "draft", return_value=""), \
+                mock.patch.object(core, "prompt_showing", return_value=""), \
+                mock.patch("subprocess.run", return_value=completed()) as run:
+            self.assertEqual(core.send(BLOCK, "hi"), (True, ""))
+            self.assertEqual(run.call_args[0][0], ["rex", "send", "--submit", "-b", BLOCK, "hi"])
+
+    def test_a_named_session_is_passed_on(self):
+        core.SESSION = "sess"
+        self.assertEqual(core.session_args(), ["-s", "sess"])
+
+    def test_log_file_lives_in_the_state_folder(self):
+        log = core.Log("tool")
+        log("line")
+        self.assertTrue(log.path.startswith(str(self.dir / "state" / "logs")))
+        self.assertIn("line", Path(log.path).read_text())
+
+
+class CompactTests(Base):
+    def test_long_focus_is_refused_before_anything_is_sent(self):
+        ok, line = compact.run(BLOCK, "x" * 401, "go on", None, self.log)
+        self.assertFalse(ok)
+        self.assertIn("limit is 400", line)
+
+    def test_protected_chat_is_not_compacted(self):
+        with self.assertRaises(core.Held):
+            compact.run(OTHER, "f", "c", None, self.log)
+
+    def test_compact_then_continuation_queued_behind_it(self):
+        sent = []
+
+        def fake_send(block, text, log=None, need_idle=True, submit=True):
+            sent.append((text, need_idle))
+            return True, ""
+        events = mock.MagicMock()
+        with mock.patch.object(core, "wait_for", return_value=True), \
+                mock.patch.object(core, "Events", return_value=events), \
+                mock.patch.object(core, "send", fake_send), \
+                mock.patch.object(core, "own_state_events", return_value={"state": "working"}), \
+                mock.patch.object(core, "state_of", return_value="idle"), \
+                mock.patch.object(compact, "_transcript_has", return_value=True):
+            ok, line = compact.run(BLOCK, "keep the plan", "carry on with step 3", None, self.log)
+        self.assertTrue(ok, line)
+        self.assertEqual(sent, [("/compact keep the plan", True), ("carry on with step 3", False)])
+        events.close.assert_called_once()
+
+
+class RestartTests(Base):
+    def test_resume_argv_keeps_flags_and_replaces_the_session(self):
+        argv = ["claude", "-n", "box:x", "--model", "opus", "--resume", "old", "--effort", "high"]
+        self.assertEqual(restart.resume_argv(argv, "new"),
+                         ["claude", "-n", "box:x", "--model", "opus", "--effort", "high", "--resume", "new"])
+        self.assertEqual(restart.resume_argv(argv, "new", model="haiku"),
+                         ["claude", "-n", "box:x", "--effort", "high", "--resume", "new", "--model", "haiku"])
+
+    def test_session_id_from_the_command_line_first(self):
+        self.assertEqual(restart.session_id_of(1, ["claude", "--resume", "abc"]), "abc")
+        with mock.patch("builtins.open", side_effect=OSError):
+            self.assertEqual(restart.session_id_of(1, ["claude"]), "")
+
+    def test_no_live_process_is_reported(self):
+        with mock.patch.object(core, "chat_status", return_value=None):
+            ok, line = restart.run(BLOCK, None, None, None, self.log)
+        self.assertFalse(ok)
+        self.assertIn("no live Claude process", line)
+
+
+class HelperTests(Base):
+    def test_title_uses_the_configured_host(self):
+        self.assertEqual(helper.title_of("docs"), "box:docs")
+
+    def test_start_sends_the_command_then_the_brief_pointer(self):
+        brief = self.dir / "brief.md"
+        brief.write_text("do it")
+        core.CONFIG["speaker"] = "This is the lead."
+        sent = []
+        with mock.patch.object(core, "start_window", return_value=(BLOCK, "w1")) as window, \
+                mock.patch.object(core, "Events", return_value=mock.MagicMock()), \
+                mock.patch.object(core, "send", lambda b, t, log=None, need_idle=True: (sent.append(t), (True, ""))[1]), \
+                mock.patch.object(core, "wait_launch", return_value=("ready", "")):
+            ok, line, _ = helper.start("docs", str(brief), "haiku", None, False, self.log)
+        self.assertTrue(ok, line)
+        self.assertEqual(window.call_args[0], ("box:docs", str(self.dir)))
+        self.assertEqual(sent[0], "claude -n box:docs --model haiku")
+        self.assertTrue(sent[1].startswith(f"This is the lead. Your brief is in {brief}."))
+        record = json.loads(Path(core.cfg()["record_file"]).read_text())
+        self.assertEqual(record["kind"], "session-started")
+
+    def test_main_thread_gets_remote_control(self):
+        brief = self.dir / "brief.md"
+        brief.write_text("do it")
+        sent = []
+        with mock.patch.object(core, "start_window", return_value=(BLOCK, "w1")), \
+                mock.patch.object(core, "Events", return_value=mock.MagicMock()), \
+                mock.patch.object(core, "send", lambda b, t, log=None, need_idle=True: (sent.append(t), (True, ""))[1]), \
+                mock.patch.object(core, "wait_launch", return_value=("ready", "")):
+            helper.start("docs", str(brief), None, None, True, self.log)
+        self.assertEqual(sent[0], "claude -n box:docs --remote-control box:docs")
+
+    def test_start_stops_at_a_form(self):
+        brief = self.dir / "brief.md"
+        brief.write_text("x")
+        with mock.patch.object(core, "start_window", return_value=(BLOCK, "w1")), \
+                mock.patch.object(core, "Events", return_value=mock.MagicMock()), \
+                mock.patch.object(core, "send", return_value=(True, "")), \
+                mock.patch.object(core, "wait_launch", return_value=("form", "a permission or trust prompt is showing")):
+            ok, line, _ = helper.start("docs", str(brief), None, None, False, self.log)
+        self.assertFalse(ok)
+        self.assertIn("stopped at a form", line)
+
+    def test_close_needs_a_folded_status_file(self):
+        with mock.patch.object(core, "chat_status", return_value={"state": "done", "pid": 1}):
+            ok, line = helper.close(BLOCK, "docs", self.log)
+        self.assertFalse(ok)
+        self.assertIn("does not record the fold", line)
+
+    def test_worktree_reason_outside_git_is_empty(self):
+        self.assertEqual(helper.worktree_reason(str(self.dir)), "")
+
+    def test_worktree_reason_checks_only_the_helpers_paths(self):
+        repo = self.dir / "repo"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        (repo / "mine").mkdir()
+        (repo / "mine" / "a.txt").write_text("x")
+        (repo / "other.txt").write_text("y")
+        self.assertIn("whole repo", helper.worktree_reason(str(repo)))
+        self.assertIn("uncommitted", helper.worktree_reason(str(repo), ["mine"]))
+        self.assertIn("uncommitted", helper.worktree_reason(str(repo / "mine")))
+
+
+class BroadcastTests(Base):
+    def test_message_carries_the_rule_and_its_time(self):
+        core.CONFIG["speaker"] = "This is the lead."
+        text = broadcast.message("Reply in short lines.", "2026-12-07T06:00Z")
+        self.assertTrue(text.startswith("This is the lead. New rule from the user (given 2026-12-07T06:00Z)"))
+        self.assertIn("change nothing else", text)
+
+    def test_protected_and_held_chats_are_not_ticked(self):
+        with mock.patch.object(core, "Events", return_value=mock.MagicMock()), \
+                mock.patch.object(core, "send", return_value=(False, "chat is working, not idle")):
+            results = broadcast.run([OTHER, BLOCK], "rule", "now", False, self.log)
+        self.assertEqual([r[1] for r in results], [False, False])
+        self.assertIn("protected", results[0][2])
+        self.assertIn("held", results[1][2])
+
+
+class SweepTests(Base):
+    def test_rename_sends_the_title(self):
+        with mock.patch.object(core, "wait_for", return_value=True), \
+                mock.patch.object(core, "send", return_value=(True, "")) as send:
+            lines = sweep.rename({BLOCK: "box:docs", OTHER: "box:x"}, self.log)
+        self.assertEqual(send.call_args[0][1], "/rename box:docs")
+        self.assertIn("renamed to box:docs", lines[0])
+        self.assertIn("protected", lines[1])
+
+    def test_stale_lists_old_transcripts(self):
+        projects = self.dir / ".claude/projects/p"
+        projects.mkdir(parents=True)
+        old, new = projects / "old.jsonl", projects / "new.jsonl"
+        old.write_text("")
+        new.write_text("")
+        os.utime(old, (0, 0))
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}):
+            rows = sweep.stale(14)
+        self.assertEqual([p for _, p in rows], [str(old)])
+
+
+class StatusTests(Base):
+    def test_waiting_sections_are_read(self):
+        (self.dir / "sessions/docs-status.md").write_text("# s\n## Waiting on the user\n- merge yes\n## Done\n- x\n")
+        (self.dir / "sessions/quiet-status.md").write_text("# nothing waits\n")
+        self.assertEqual(status.waiting_items(), [("docs", ["- merge yes"])])
+
+
+class WatchTests(Base):
+    def test_expected_text_finishes_the_watch(self):
+        events = mock.MagicMock()
+        with mock.patch.object(core, "Events", return_value=events), \
+                mock.patch.object(core, "rex", return_value=completed("build ok\nMARKER")):
+            verdict, _ = watch.run(BLOCK, "MARKER", 60, 120, self.log)
+        self.assertEqual(verdict, "done")
+
+    def test_a_still_screen_is_a_stall(self):
+        events = mock.MagicMock()
+        events.next_block_event.return_value = None
+        clock = iter(range(0, 1000, 10))
+        with mock.patch.object(core, "Events", return_value=events), \
+                mock.patch.object(core, "rex", return_value=completed("same")), \
+                mock.patch("time.monotonic", lambda: next(clock)):
+            verdict, _ = watch.run(BLOCK, "", 20, 500, self.log)
+        self.assertEqual(verdict, "stalled")
+
+
+class QuotesTests(Base):
+    def test_remap_by_session_id(self):
+        projects = self.dir / "projects/p"
+        projects.mkdir(parents=True)
+        sid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        (projects / f"{sid}.jsonl").write_text("")
+        far = f"/Users/me/.claude/projects/x/{sid}.jsonl"
+        self.assertEqual(quotes.remap(far, "/Users/me/.claude/projects", str(self.dir / "projects")),
+                         str(projects / f"{sid}.jsonl"))
+        self.assertIn("_missing", quotes.remap(far.replace("aaaa", "ffff"), "/Users/me/.claude/projects",
+                                               str(self.dir / "projects")))
+        self.assertEqual(quotes.remap("/elsewhere/x.jsonl", "/Users/me", "/p"), "/elsewhere/x.jsonl")
+
+    def test_no_checker_configured(self):
+        ok, line = quotes.run("w", None, self.log)
+        self.assertFalse(ok)
+        self.assertIn("no quote checker", line)
+
+    def test_checker_runs_with_overridden_paths(self):
+        checker = self.dir / "checker.py"
+        checker.write_text("GRAPH = INVENTORY = OUT_DIR = PROJECTS = None\nEXPLICIT = {}\n"
+                           "def read_inventory():\n    return {}\n"
+                           "def main():\n    import sys\n    print(GRAPH, sys.argv[1:])\n    return 0\n")
+        core.CONFIG["quotes"].update({"checker": str(checker), "graph": "/g.cg"})
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            ok, _ = quotes.run("w-x", None, self.log)
+        self.assertTrue(ok)
+        self.assertIn("/g.cg ['--graph', '/g.cg', '--work', 'w-x']", buffer.getvalue())
+
+
+class SnapshotTests(Base):
+    def test_parse_keeps_flags_and_marks_remote_control(self):
+        argv = ["/usr/bin/claude", "--resume", "old", "-n", "box:docs", "--model", "opus",
+                "--remote-control", "box:docs", "--verbose"]
+        self.assertEqual(snapshot.parse(argv, "sid"),
+                         {"session": "sid", "title": "box:docs", "flags": ["--model", "opus", "--remote-control", "@TITLE@"]})
+        self.assertIsNone(snapshot.parse(["node", "x"], "sid"))
+        self.assertEqual(snapshot.parse(["claude"], "12345678-x")["title"], "12345678")
+
+    def test_running_reads_live_interactive_chats(self):
+        sessions, proc = self.dir / "sessions-claude", self.dir / "proc"
+        sessions.mkdir()
+        (proc / "42").mkdir(parents=True)
+        (proc / "42/cmdline").write_bytes(b"claude\0-n\0box:docs\0")
+        os.symlink(str(self.dir), proc / "42/cwd")
+        (sessions / "42.json").write_text(json.dumps({"pid": 42, "sessionId": "sid", "kind": "interactive"}))
+        (sessions / "43.json").write_text(json.dumps({"pid": 43, "sessionId": "gone", "kind": "interactive"}))
+        self.assertEqual(snapshot.running(str(sessions), str(proc)),
+                         [{"session": "sid", "title": "box:docs", "flags": [], "cwd": str(self.dir)}])
+
+    def test_an_empty_list_never_overwrites(self):
+        out = str(self.dir / "state/chats.json")
+        self.assertTrue(snapshot.write([{"session": "s"}], out))
+        self.assertFalse(snapshot.write([], out))
+        self.assertEqual(json.loads(Path(out).read_text()), [{"session": "s"}])
+
+
+class ResumeTests(Base):
+    def snapshot_file(self, chats):
+        path = self.dir / "chats.json"
+        path.write_text(json.dumps(chats))
+        return str(path)
+
+    def test_load_splits_remote_control_and_drops_duplicates(self):
+        path = self.snapshot_file([
+            {"session": "a", "title": "box:main", "flags": ["--model", "opus", "--remote-control", "@TITLE@"], "cwd": "/w"},
+            {"session": "a", "title": "box:dup", "flags": []},
+            {"session": "b", "title": "box:docs", "flags": ["--effort", "high"]}])
+        chats = resume.load(path)
+        self.assertEqual([c["title"] for c in chats], ["box:main", "box:docs"])
+        self.assertEqual(chats[0]["flags"], ["--model", "opus"])
+        self.assertTrue(chats[0]["rc"])
+        self.assertEqual(chats[1]["cwd"], "")
+
+    def test_order_puts_first_then_remote_control(self):
+        chats = [{"title": "box:z", "rc": False}, {"title": "box:y", "rc": True}, {"title": "box:x", "rc": False}]
+        self.assertEqual([c["title"] for c in resume.order(chats, ["box:x"])], ["box:x", "box:y", "box:z"])
+
+    def test_command_adds_base_flags_once_and_remote_control(self):
+        chat = {"session": "a", "title": "box:main", "flags": ["--permission-mode", "auto", "--model", "opus"], "rc": True}
+        self.assertEqual(resume.command(chat, ["--permission-mode", "auto"]),
+                         "claude --resume a --model opus --permission-mode auto -n box:main --remote-control box:main")
+
+    def test_place_uses_the_layout_or_the_work_part(self):
+        self.assertEqual(resume.place("box:docs", {}), ("docs", "docs"))
+        self.assertEqual(resume.place("box:main", {"box:main": ["box", "main"]}), ("box", "main"))
+        self.assertEqual(resume.place("plain", {}), ("plain", "plain"))
+
+    def test_run_skips_running_chats_and_resumes_the_rest(self):
+        path = self.snapshot_file([{"session": "a", "title": "box:docs", "flags": [], "cwd": "/w"},
+                                   {"session": "b", "title": "box:live", "flags": []}])
+        calls = []
+
+        def fake_rex(*args, timeout=60):
+            calls.append(args)
+            return completed(f"{{\"block_ids\": [\"{BLOCK}\"]}}")
+        with mock.patch.object(core, "rex", fake_rex), \
+                mock.patch.object(resume, "running_sessions", return_value={"b"}), \
+                mock.patch("time.sleep"):
+            lines = list(resume.run(path, "sess", [], [], self.log))
+        self.assertEqual(lines, [(True, f"box:docs: resumed in {BLOCK}"), (True, "box:live: already running; not resumed")])
+        window = next(c for c in calls if c[:2] == ("window", "new"))
+        self.assertEqual(window, ("window", "new", "-s", "sess", "docs", "--focus=false", "-c", "/w", "--json"))
+        send = next(c for c in calls if c[0] == "send")
+        self.assertEqual(send[-1], "claude --resume a -n box:docs")
+
+    def test_run_without_a_snapshot(self):
+        with mock.patch.object(core, "rex", return_value=completed()):
+            self.assertFalse(next(resume.run(str(self.dir / "none.json"), None, [], [], self.log))[0])
+
+
+class EntryTests(unittest.TestCase):
+    def run_entry(self, *args, env=None):
+        return subprocess.run([sys.executable, "-I", str(ROOT / "bin/pi-ops"), *args], capture_output=True, text=True,
+                              env=env, check=False)
+
+    def test_help_lists_every_command(self):
+        out = self.run_entry("--help").stdout
+        for name in ("compact", "helper", "restart", "sweep", "broadcast", "status", "watch", "quotes", "snapshot", "resume"):
+            self.assertIn(name, out)
+
+    def test_status_runs_from_the_checkout_with_a_config(self):
+        with tempfile.TemporaryDirectory() as temp:
+            Path(temp, "sessions").mkdir()
+            Path(temp, "sessions/w-status.md").write_text("## Waiting on the user\n- a yes\n")
+            cfg = Path(temp, "c.json")
+            cfg.write_text(json.dumps({"workdir": temp, "state_dir": f"{temp}/state"}))
+            done = self.run_entry("--config", str(cfg), "status")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("- a yes", done.stdout)
+
+    def test_install_json_lists_every_module(self):
+        listed = {e["src"] for e in json.loads((ROOT / "install.json").read_text())["files"]}
+        modules = {f"pi_ops/{p.name}" for p in (ROOT / "pi_ops").glob("*.py")}
+        self.assertEqual(listed, modules | {"bin/pi-ops"})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,6 +1,6 @@
 # install
 
-Pick what you want on a fresh machine and get it in one run, on macOS, Ubuntu or Arch (Omarchy included) ([decisions](../docs/decisions.md#install)).
+Pick what you want on a fresh machine and get it in one run, on macOS, Ubuntu, Arch (Omarchy included) or Fedora ([decisions](../docs/decisions.md#install)).
 
 ```bash
 workbench install                         # a numbered menu: pick a bundle or items
@@ -39,16 +39,23 @@ git clone https://github.com/piyushsatti/workbench ~/Source/workbench
 ~/Source/workbench/install/install.sh --bundle tools+agent
 ```
 
-Run it as your own user. It uses `sudo` for apt and pacman; Homebrew refuses root.
+```bash
+# Fedora
+sudo dnf install -y git
+git clone https://github.com/piyushsatti/workbench ~/Source/workbench
+~/Source/workbench/install/install.sh --bundle tools+agent
+```
+
+Run it as your own user. It uses `sudo` for apt, pacman and dnf; Homebrew refuses root.
 
 ## How it is built
 
 | File | What |
 |---|---|
-| `catalog.json` | the pick-list: each item's group, description, packages per system (`brew`/`cask`, `apt`, `pacman`/`aur`), `requires`, `steps`, and the two bundles |
+| `catalog.json` | the pick-list: each item's group, description, packages per system (`brew`/`cask`, `apt`, `pacman`/`aur`, `dnf`), `requires`, `steps`, and the two bundles |
 | `install.py` | resolves picks, builds the plan, runs it, remembers picks in `~/.local/state/workbench/install.json` |
 | `adapters/` | one per system: `problems()` (refuse early), `prepare()`, `installed()`, `install()`, `upgrade()` |
-| `steps.py` | what an item does besides packages: dotfiles through chezmoi, the agent CLIs from npm, the docker group, the Nerd Font on Ubuntu, the agent layer (`scripts/deploy_agent.py --apply`) |
+| `steps.py` | what an item does besides packages: dotfiles through chezmoi, the agent CLIs from npm, the docker group, the Nerd Font on Linux, the agent layer (`scripts/deploy_agent.py --apply`), vendor repositories with a pinned key fingerprint (Tailscale, Rex), system services, notes for manual steps, a workbench tool's files (pi-ops) and pi-ops's boot units |
 | `install.sh` | bare-machine entry |
 
 The folder is called `adapters/`, not `os/`, because `install/` is on Python's path and an `os` package would shadow the standard library.
@@ -60,6 +67,10 @@ Rules it follows:
 - **Dotfiles never overwrite unasked.** `chezmoi apply --less-interactive` asks before replacing a file that already exists.
 - **Omarchy owns its desktop.** On Omarchy, bundles leave out `dotfiles` and `nerd-font` (Omarchy ships its own configs for ghostty, tmux, starship, git and btop, and its own JetBrains Mono Nerd font). Name an item with `--pick` to install it anyway.
 - **Arch has no partial upgrades.** Installs use `pacman -S --needed` (as Omarchy's own `omarchy-pkg-add` does); `update` runs `yay -Syu` or `paru -Syu`, else `sudo pacman -Syu`. AUR items need yay or paru; without one they are skipped with a note, and the installer never builds a helper.
+- **Fedora uses dnf.** Some names are capabilities dnf resolves (`nodejs`, `npm`, `wget`, `java-devel`); an installed Node.js of any Fedora stream counts as installed. Starship, Ghostty, VS Code and Cursor are not in Fedora's own repositories and are not offered there. RHEL and its rebuilds are refused.
+- **Vendor repositories are pinned.** Tailscale (Ubuntu, Fedora) and Rex (Fedora) repositories are added only when the key's primary fingerprint matches the one in `steps.py`; a repository already configured is left alone. Arch gets Tailscale from its own `extra` repository, macOS from the `tailscale-app` cask. Signing in (`sudo tailscale up`, or the app on macOS) stays yours.
+- **Rex** is closed source and a preview. Fedora installs it from Superlogical's signed preview repository; other systems get a note to install it from superlogical.com.
+- **pi-ops** copies `tools/pi-ops` to `~/.local/bin` and `~/.local/share/pi-ops` (as `workbench deploy` does). **pi-ops-boot** (Linux) writes its systemd user units to `~/.config/systemd/user` and enables them; they run at boot without a login only with lingering on (`sudo loginctl enable-linger $USER`, printed, not run).
 - **macOS installs Homebrew** with the official script from brew.sh when `brew` is missing. Docker on macOS is the `docker` CLI with Colima as the engine (`colima start`), not Docker Desktop.
 
 ## Ubuntu and `workbench setup`
@@ -81,4 +92,4 @@ uv run python -B -m unittest discover -s install/tests
 /usr/bin/python3 -B -m unittest discover -s install/tests   # on a Mac: the 3.9 floor
 ```
 
-They check the catalog (requires order, bundle names, step names, the apt.txt match), pick resolution, the menu parser, system detection from `/etc/os-release` samples, and plans built against a fake adapter. They run no package manager. Nothing here has been run on a real Ubuntu, Arch or Omarchy install yet; on macOS only the dry run has.
+They check the catalog (requires order, bundle names, step names, the apt.txt match), pick resolution, the menu parser, system detection from `/etc/os-release` samples (Fedora and its derivatives in, RHEL rebuilds out), and plans built against a fake adapter. They run no package manager. Nothing here has been run on a real Ubuntu, Arch or Omarchy install yet; on macOS and on Fedora 44 only the dry run has.

@@ -15,7 +15,7 @@ from pathlib import Path
 # func: a Python callable for a step that writes files; it gets no arguments.
 Action = namedtuple("Action", "label argv func sudo", defaults=(None, None, False))
 
-SYSTEMS = ("macos", "ubuntu", "arch")
+SYSTEMS = ("macos", "ubuntu", "arch", "fedora")
 
 
 class Unsupported(Exception):
@@ -33,16 +33,18 @@ def os_release(text):
 
 
 def detect(system=None, release_text=None, home=None, which=shutil.which):
-    """(system, flavor): system is macos, ubuntu or arch; flavor is "omarchy" on an Omarchy install, else None.
+    """(system, flavor): system is macos, ubuntu, arch or fedora; flavor is "omarchy" on an Omarchy install, else None.
 
     Arch derivatives count as arch (ID_LIKE names arch); Ubuntu derivatives count as ubuntu (ID_LIKE names ubuntu).
+    Fedora derivatives count as fedora (ID_LIKE names fedora), but not RHEL and its rebuilds (ID_LIKE names rhel too),
+    whose repositories lack much of the catalog.
     Omarchy is told by its own commands on PATH (omarchy-pkg-add ships in its bin/) or its install folder.
     """
     system = system or platform.system()
     if system == "Darwin":
         return "macos", None
     if system != "Linux":
-        raise Unsupported(f"{system} is not supported; workbench installs on macOS, Ubuntu and Arch")
+        raise Unsupported(f"{system} is not supported; workbench installs on macOS, Ubuntu, Arch and Fedora")
     if release_text is None:
         path = Path("/etc/os-release")
         release_text = path.read_text() if path.exists() else ""
@@ -54,8 +56,10 @@ def detect(system=None, release_text=None, home=None, which=shutil.which):
         return "arch", "omarchy" if omarchy else None
     if "ubuntu" in ids:
         return "ubuntu", None
+    if "fedora" in ids and "rhel" not in ids:
+        return "fedora", None
     name = fields.get("PRETTY_NAME") or fields.get("ID") or "this Linux"
-    raise Unsupported(f"{name} is not supported; workbench installs on macOS, Ubuntu and Arch")
+    raise Unsupported(f"{name} is not supported; workbench installs on macOS, Ubuntu, Arch and Fedora")
 
 
 def adapter(system):
@@ -68,6 +72,9 @@ def adapter(system):
     if system == "arch":
         from adapters.arch import Arch
         return Arch()
+    if system == "fedora":
+        from adapters.fedora import Fedora
+        return Fedora()
     raise Unsupported(system)
 
 

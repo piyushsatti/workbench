@@ -237,6 +237,170 @@ def microsoft_code_repo(ctx):
     return [Action("add Microsoft's VS Code apt repository (key fingerprint checked)", func=run)]
 
 
+# Third-party package repositories, trusted only when the key's primary fingerprint matches. Fingerprints were read
+# on 2026-12-08 from the keys at these URLs and match the keys rpm holds on a Fedora 44 machine set up by hand.
+SIGNED_REPOS = {
+    "tailscale": {
+        "fingerprint": "2596A99EAAB33821893C0A79458CA832957F5868",
+        "fedora": {"id": "tailscale-stable", "name": "Tailscale stable",
+                   "key": "https://pkgs.tailscale.com/stable/fedora/repo.gpg",
+                   "baseurl": "https://pkgs.tailscale.com/stable/fedora/$basearch"},
+        "ubuntu": {"id": "tailscale", "key": "https://pkgs.tailscale.com/stable/ubuntu/{codename}.noarmor.gpg",
+                   "uri": "https://pkgs.tailscale.com/stable/ubuntu",
+                   "keyring": "/usr/share/keyrings/tailscale-archive-keyring.gpg"},
+    },
+    "rex": {
+        "fingerprint": "E28636AC71905C6DDE40C1EDFAA6B80F641307A7",
+        "fedora": {"id": "rex", "name": "Rex (preview)", "key": "https://pkgs.superlogical.com/rex/keys/rex.asc",
+                   "baseurl": "https://pkgs.superlogical.com/rex/rpm/preview/$basearch"},
+    },
+}
+DNF_REPOS = "/etc/yum.repos.d"
+
+
+def key_fingerprints(key, env):
+    """The fingerprints in a key file, primary key first."""
+    shown = subprocess.run(["gpg", "--batch", "--with-colons", "--show-keys", str(key)],
+                           capture_output=True, text=True, env=env, check=True).stdout
+    return [line.split(":")[9] for line in shown.splitlines() if line.startswith("fpr:")]
+
+
+def fetch_checked_key(url, fingerprint, temp):
+    """Download a signing key into temp and return its path; raise unless its primary fingerprint is the expected one."""
+    key = Path(temp) / "key"
+    with urllib.request.urlopen(url, timeout=120) as response:
+        key.write_bytes(response.read())
+    env = dict(os.environ, GNUPGHOME=str(Path(temp) / "gnupg"))
+    Path(env["GNUPGHOME"]).mkdir(mode=0o700)
+    prints = key_fingerprints(key, env)
+    if prints[:1] != [fingerprint]:
+        raise RuntimeError(f"{url}: primary key fingerprint {prints[:1]}, want {fingerprint}; repository not added")
+    return key, env
+
+
+def configured(folder, needle):
+    """True when a file in folder (or the file itself) mentions needle."""
+    path = Path(folder)
+    files = sorted(path.glob("*")) if path.is_dir() else [path] if path.exists() else []
+    return any(needle in f.read_text(errors="replace") for f in files if f.is_file())
+
+
+def ubuntu_codename():
+    fields = {}
+    if Path("/etc/os-release").exists():
+        from adapters import os_release
+        fields = os_release(Path("/etc/os-release").read_text())
+    return fields.get("UBUNTU_CODENAME") or fields.get("VERSION_CODENAME") or ""
+
+
+def signed_repo(ctx, name):
+    """A vendor's package repository for dnf or apt, added only after its key's fingerprint is checked. A repository
+    already configured (by hand or by an earlier run) is left as it is."""
+    repo = SIGNED_REPOS[name]
+    spec = repo.get(ctx.system)
+    if spec is None:
+        return ctx.note(f"{name}: no vendor repository is known for {ctx.system}")
+    sudo = [] if os.geteuid() == 0 else ["sudo"]
+    if ctx.system == "fedora":
+        if configured(DNF_REPOS, spec["baseurl"].replace("$basearch", "")):
+            return ctx.note(f"{name}: its dnf repository is already configured")
+
+        def run_dnf():
+            with tempfile.TemporaryDirectory() as temp:
+                key, _ = fetch_checked_key(spec["key"], repo["fingerprint"], temp)
+                text = "\n".join([f"[{spec['id']}]", f"name={spec['name']}", f"baseurl={spec['baseurl']}", "enabled=1",
+                                  "gpgcheck=1", "repo_gpgcheck=1", f"gpgkey={spec['key']}"]) + "\n"
+                source = Path(temp) / "repo"
+                source.write_text(text)
+                subprocess.run([*sudo, "rpm", "--import", str(key)], check=True)
+                subprocess.run([*sudo, "install", "-m", "0644", str(source), f"{DNF_REPOS}/{spec['id']}.repo"], check=True)
+        return [Action(f"add {spec['name']} dnf repository (key fingerprint checked)", func=run_dnf)]
+    if configured("/etc/apt/sources.list.d", spec["uri"]) or configured("/etc/apt/sources.list", spec["uri"]):
+        return ctx.note(f"{name}: its apt repository is already configured")
+
+    def run_apt():
+        codename = ubuntu_codename()
+        if not codename:
+            raise RuntimeError("no Ubuntu codename in /etc/os-release")
+        with tempfile.TemporaryDirectory() as temp:
+            key, env = fetch_checked_key(spec["key"].format(codename=codename), repo["fingerprint"], temp)
+            keyring = Path(temp) / "keyring.gpg"
+            if key.read_bytes().startswith(b"-----BEGIN"):
+                subprocess.run(["gpg", "--batch", "--dearmor", "--output", str(keyring), str(key)], env=env, check=True)
+            else:
+                keyring = key
+            source = Path(temp) / "list"
+            source.write_text(f"deb [signed-by={spec['keyring']}] {spec['uri']} {codename} main\n")
+            subprocess.run([*sudo, "install", "-D", "-m", "0644", str(keyring), spec["keyring"]], check=True)
+            subprocess.run([*sudo, "install", "-m", "0644", str(source), f"/etc/apt/sources.list.d/{spec['id']}.list"], check=True)
+            subprocess.run([*sudo, "apt-get", "update"], check=True)
+    return [Action(f"add {name}'s apt repository (key fingerprint checked)", func=run_apt)]
+
+
+def enable_service(ctx, unit):
+    """systemctl enable --now for a system service, where systemd runs."""
+    if not Path("/run/systemd/system").is_dir():
+        return ctx.note(f"{unit}: systemd is not running here; start it yourself")
+    state = [subprocess.run(["systemctl", verb, unit], capture_output=True, text=True, check=False).stdout.strip()
+             for verb in ("is-enabled", "is-active")]
+    if state == ["enabled", "active"]:
+        return ctx.note(f"{unit}: already enabled and running")
+    return [Action(f"systemctl enable --now {unit}", ["systemctl", "enable", "--now", unit], sudo=True)]
+
+
+def note(ctx, text):
+    """A line for the plan, with nothing to run: a manual step, or what this system cannot install."""
+    return ctx.note(text)
+
+
+def install_entries(ctx, tool):
+    """(source, destination, mode) for each file in tools/<tool>/install.json, as deploy_agent.py reads them."""
+    folder = ctx.repo / "tools" / tool
+    data = json.loads((folder / "install.json").read_text())
+    out = []
+    for entry in data.get("files", []):
+        dest = ctx.home / entry["dest"].removeprefix("~/").removeprefix("$HOME/")
+        out.append((folder / entry["src"], dest, int(str(entry.get("mode", "0644")), 8)))
+    return out
+
+
+def tool_files(ctx, tool):
+    """Copy a workbench tool's files to where its install.json puts them (outside the checkout, so an agent working
+    in the repo cannot change what runs). The copies are this repo's own and are replaced on every run."""
+    entries = install_entries(ctx, tool)
+
+    def run():
+        for src, dest, mode in entries:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(src, dest)
+            dest.chmod(mode)
+    shown = sorted({str(d.parent).replace(str(ctx.home), "~") for _, d, _ in entries})
+    return [Action(f"copy {tool} ({len(entries)} files) into {', '.join(shown)}", func=run)]
+
+
+PI_OPS_UNITS = ("pi-ops-snapshot.service", "pi-ops-snapshot.timer", "pi-ops-resume.service")
+
+
+def pi_ops_boot(ctx):
+    """pi-ops's systemd user units: a timer that snapshots the running chats every 2 minutes, and a service that
+    resumes them after boot. Written to ~/.config/systemd/user from tools/pi-ops/systemd/."""
+    if not Path("/run/systemd/system").is_dir():
+        return ctx.note("pi-ops-boot: systemd is not running here; the boot units were not written")
+    source = ctx.repo / "tools/pi-ops/systemd"
+    target = ctx.home / ".config/systemd/user"
+
+    def run():
+        target.mkdir(parents=True, exist_ok=True)
+        for unit in PI_OPS_UNITS:
+            shutil.copyfile(source / unit, target / unit)
+    ctx.note("pi-ops-boot: user units start at boot only with lingering on: `sudo loginctl enable-linger $USER`")
+    return [Action(f"write {', '.join(PI_OPS_UNITS)} into ~/.config/systemd/user", func=run),
+            Action("systemctl --user daemon-reload", ["systemctl", "--user", "daemon-reload"]),
+            Action("systemctl --user enable pi-ops-resume.service", ["systemctl", "--user", "enable", "pi-ops-resume.service"]),
+            Action("systemctl --user enable --now pi-ops-snapshot.timer",
+                   ["systemctl", "--user", "enable", "--now", "pi-ops-snapshot.timer"])]
+
+
 STEPS = {
     "chezmoi-script": chezmoi_script,
     "dotfiles": dotfiles,
@@ -248,6 +412,11 @@ STEPS = {
     "agent-layer": agent_layer,
     "nerd-font": nerd_font,
     "microsoft-code-repo": microsoft_code_repo,
+    "signed-repo": signed_repo,
+    "enable-service": enable_service,
+    "note": note,
+    "tool-files": tool_files,
+    "pi-ops-boot": pi_ops_boot,
 }
 
 

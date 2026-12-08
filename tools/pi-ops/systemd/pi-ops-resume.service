@@ -1,0 +1,12 @@
+[Unit]
+Description=pi-ops: resume the Claude chats that were running before the last shutdown
+After=rex.socket network-online.target
+
+[Service]
+Type=oneshot
+# Give the Rex server and the network a minute after login; pi-ops resume also waits for Rex itself.
+ExecStartPre=/usr/bin/sleep 60
+ExecStart=/usr/bin/python3 -I %h/.local/bin/pi-ops resume
+
+[Install]
+WantedBy=default.target

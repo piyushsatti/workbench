@@ -1,42 +1,47 @@
 {
-  "_comment": "The install pick-list, read by install/install.py. Each item names what installs it on each system: brew and cask on macos, apt on ubuntu, pacman and aur on arch. An item with no key for a system is not offered there. steps run after packages (install/steps.py); a step may also sit inside one system's block. requires pulls other items in and must name an item listed earlier. skip_on: [omarchy] keeps an item out of a bundle on Omarchy, which ships its own; naming the item with --pick still installs it. Names were checked against formulae.brew.sh, archlinux.org/packages and aur.archlinux.org on 2026-11-17; the ubuntu names are profiles/ubuntu-26.04/apt.txt.",
+  "_comment": "The install pick-list, read by install/install.py. Each item names what installs it on each system: brew and cask on macos, apt on ubuntu, pacman and aur on arch, dnf on fedora. An item with no key for a system is not offered there. steps run after packages (install/steps.py); a step may also sit inside one system's block. requires pulls other items in and must name an item listed earlier. skip_on: [omarchy] keeps an item out of a bundle on Omarchy, which ships its own; naming the item with --pick still installs it. Names were checked against formulae.brew.sh, archlinux.org/packages and aur.archlinux.org on 2026-11-17; the ubuntu names are profiles/ubuntu-26.04/apt.txt; the fedora names were checked with dnf repoquery on Fedora 44 on 2026-12-08 (some are capabilities dnf resolves: nodejs, npm, wget, java-devel). Not offered on fedora: starship, ghostty, vscode, cursor (none is in Fedora's own repositories).",
   "schema": 1,
-  "groups": ["core", "shell", "dev", "containers", "gui", "agent"],
+  "groups": ["core", "shell", "dev", "containers", "network", "gui", "agent"],
   "items": {
     "base": {
       "group": "core",
       "description": "system basics: certificates, curl, gnupg, sudo, archives, ssh client",
       "macos": {"brew": ["bash", "wget", "gnupg"]},
       "ubuntu": {"apt": ["bash", "ca-certificates", "curl", "gnupg", "sudo", "tar", "unzip", "wget", "openssh-client", "locales"]},
-      "arch": {"pacman": ["bash", "ca-certificates", "curl", "gnupg", "sudo", "tar", "unzip", "wget", "openssh"]}
+      "arch": {"pacman": ["bash", "ca-certificates", "curl", "gnupg", "sudo", "tar", "unzip", "wget", "openssh"]},
+      "fedora": {"dnf": ["bash", "ca-certificates", "curl", "gnupg2", "sudo", "tar", "unzip", "wget", "openssh-clients", "glibc-langpack-en"]}
     },
     "git": {
       "group": "core",
       "description": "git",
       "macos": {"brew": ["git"]},
       "ubuntu": {"apt": ["git"]},
-      "arch": {"pacman": ["git"]}
+      "arch": {"pacman": ["git"]},
+      "fedora": {"dnf": ["git"]}
     },
     "jq": {
       "group": "core",
       "description": "jq, a JSON processor",
       "macos": {"brew": ["jq"]},
       "ubuntu": {"apt": ["jq"]},
-      "arch": {"pacman": ["jq"]}
+      "arch": {"pacman": ["jq"]},
+      "fedora": {"dnf": ["jq"]}
     },
     "tree": {
       "group": "core",
       "description": "tree, a directory lister",
       "macos": {"brew": ["tree"]},
       "ubuntu": {"apt": ["tree"]},
-      "arch": {"pacman": ["tree"]}
+      "arch": {"pacman": ["tree"]},
+      "fedora": {"dnf": ["tree"]}
     },
     "chezmoi": {
       "group": "core",
       "description": "chezmoi, the dotfiles manager",
       "macos": {"brew": ["chezmoi"]},
       "ubuntu": {"steps": [["chezmoi-script"]]},
-      "arch": {"pacman": ["chezmoi"]}
+      "arch": {"pacman": ["chezmoi"]},
+      "fedora": {"dnf": ["chezmoi"]}
     },
     "dotfiles": {
       "group": "core",
@@ -46,6 +51,7 @@
       "macos": {},
       "ubuntu": {},
       "arch": {},
+      "fedora": {},
       "steps": [["dotfiles"]]
     },
     "shell": {
@@ -53,7 +59,8 @@
       "description": "bash completion and extra terminal definitions",
       "macos": {"brew": ["bash-completion@2"]},
       "ubuntu": {"apt": ["bash-completion", "ncurses-term"]},
-      "arch": {"pacman": ["bash-completion"]}
+      "arch": {"pacman": ["bash-completion"]},
+      "fedora": {"dnf": ["bash-completion", "ncurses-term"]}
     },
     "starship": {
       "group": "shell",
@@ -67,84 +74,104 @@
       "description": "btop, a resource monitor",
       "macos": {"brew": ["btop"]},
       "ubuntu": {"apt": ["btop"]},
-      "arch": {"pacman": ["btop"]}
+      "arch": {"pacman": ["btop"]},
+      "fedora": {"dnf": ["btop"]}
     },
     "eza": {
       "group": "shell",
       "description": "eza, an ls replacement",
       "macos": {"brew": ["eza"]},
       "ubuntu": {"apt": ["eza"]},
-      "arch": {"pacman": ["eza"]}
+      "arch": {"pacman": ["eza"]},
+      "fedora": {"dnf": ["eza"]}
     },
     "fd": {
       "group": "shell",
       "description": "fd, a find replacement",
       "macos": {"brew": ["fd"]},
       "ubuntu": {"apt": ["fd-find"], "steps": [["wrapper", "fd", "fdfind"]]},
-      "arch": {"pacman": ["fd"]}
+      "arch": {"pacman": ["fd"]},
+      "fedora": {"dnf": ["fd-find"]}
     },
     "fzf": {
       "group": "shell",
       "description": "fzf, a fuzzy finder",
       "macos": {"brew": ["fzf"]},
       "ubuntu": {"apt": ["fzf"]},
-      "arch": {"pacman": ["fzf"]}
+      "arch": {"pacman": ["fzf"]},
+      "fedora": {"dnf": ["fzf"]}
     },
     "ripgrep": {
       "group": "shell",
       "description": "ripgrep (rg)",
       "macos": {"brew": ["ripgrep"]},
       "ubuntu": {"apt": ["ripgrep"]},
-      "arch": {"pacman": ["ripgrep"]}
+      "arch": {"pacman": ["ripgrep"]},
+      "fedora": {"dnf": ["ripgrep"]}
     },
     "zoxide": {
       "group": "shell",
       "description": "zoxide, a smarter cd",
       "macos": {"brew": ["zoxide"]},
       "ubuntu": {"apt": ["zoxide"]},
-      "arch": {"pacman": ["zoxide"]}
+      "arch": {"pacman": ["zoxide"]},
+      "fedora": {"dnf": ["zoxide"]}
     },
     "bat": {
       "group": "shell",
       "description": "bat, a cat with highlighting",
       "macos": {"brew": ["bat"]},
       "ubuntu": {"apt": ["bat"], "steps": [["wrapper", "bat", "batcat"]]},
-      "arch": {"pacman": ["bat"]}
+      "arch": {"pacman": ["bat"]},
+      "fedora": {"dnf": ["bat"]}
     },
     "lazygit": {
       "group": "shell",
       "description": "lazygit, a git TUI",
       "macos": {"brew": ["lazygit"]},
       "ubuntu": {"apt": ["lazygit"]},
-      "arch": {"pacman": ["lazygit"]}
+      "arch": {"pacman": ["lazygit"]},
+      "fedora": {"dnf": ["lazygit"]}
     },
     "tmux": {
       "group": "shell",
       "description": "tmux (its plugins come with the dotfiles)",
       "macos": {"brew": ["tmux"]},
       "ubuntu": {"apt": ["tmux"]},
-      "arch": {"pacman": ["tmux"]}
+      "arch": {"pacman": ["tmux"]},
+      "fedora": {"dnf": ["tmux"]}
     },
     "neovim": {
       "group": "shell",
       "description": "Neovim",
       "macos": {"brew": ["neovim"]},
       "ubuntu": {"apt": ["neovim"]},
-      "arch": {"pacman": ["neovim"]}
+      "arch": {"pacman": ["neovim"]},
+      "fedora": {"dnf": ["neovim"]}
+    },
+    "rex": {
+      "group": "shell",
+      "description": "Rex terminal (closed source, a preview; Fedora: Superlogical's signed preview repository; elsewhere a note to install it from superlogical.com)",
+      "macos": {"steps": [["note", "Rex: no package here; install it from https://superlogical.com"]]},
+      "ubuntu": {"steps": [["note", "Rex: no package here; install it from https://superlogical.com"]]},
+      "arch": {"steps": [["note", "Rex: no package here; install it from https://superlogical.com"]]},
+      "fedora": {"dnf": ["rex"], "before": [["signed-repo", "rex"]]}
     },
     "build-tools": {
       "group": "dev",
       "description": "C toolchain, pkg-config, OpenSSL headers, CMake, Ninja (the compiler on macOS comes from the Xcode Command Line Tools)",
       "macos": {"brew": ["pkgconf", "openssl@3", "cmake", "ninja"]},
       "ubuntu": {"apt": ["build-essential", "pkg-config", "libssl-dev", "cmake", "ninja-build"]},
-      "arch": {"pacman": ["base-devel", "pkgconf", "openssl", "cmake", "ninja"]}
+      "arch": {"pacman": ["base-devel", "pkgconf", "openssl", "cmake", "ninja"]},
+      "fedora": {"dnf": ["gcc", "gcc-c++", "make", "pkgconf-pkg-config", "openssl-devel", "cmake", "ninja-build"]}
     },
     "python": {
       "group": "dev",
       "description": "Python 3 and pipx (on macOS, Homebrew's current Python comes with pipx)",
       "macos": {"brew": ["pipx"]},
       "ubuntu": {"apt": ["python3", "python3-venv", "pipx"]},
-      "arch": {"pacman": ["python", "python-pipx"]}
+      "arch": {"pacman": ["python", "python-pipx"]},
+      "fedora": {"dnf": ["python3", "pipx"]}
     },
     "uv": {
       "group": "dev",
@@ -152,42 +179,57 @@
       "requires": ["python"],
       "macos": {"brew": ["uv"]},
       "ubuntu": {"steps": [["pipx", "uv"]]},
-      "arch": {"pacman": ["uv"]}
+      "arch": {"pacman": ["uv"]},
+      "fedora": {"dnf": ["uv"]}
     },
     "node": {
       "group": "dev",
       "description": "Node.js and npm",
       "macos": {"brew": ["node"]},
       "ubuntu": {"apt": ["nodejs", "npm"]},
-      "arch": {"pacman": ["nodejs", "npm"]}
+      "arch": {"pacman": ["nodejs", "npm"]},
+      "fedora": {"dnf": ["nodejs", "npm"]}
     },
     "rust": {
       "group": "dev",
       "description": "Rust and cargo",
       "macos": {"brew": ["rust"]},
       "ubuntu": {"apt": ["cargo", "rustc"]},
-      "arch": {"pacman": ["rust"]}
+      "arch": {"pacman": ["rust"]},
+      "fedora": {"dnf": ["cargo", "rust"]}
     },
     "java": {
       "group": "dev",
       "description": "OpenJDK and Maven",
       "macos": {"brew": ["openjdk", "maven"]},
       "ubuntu": {"apt": ["default-jdk", "maven"]},
-      "arch": {"pacman": ["jdk-openjdk", "maven"]}
+      "arch": {"pacman": ["jdk-openjdk", "maven"]},
+      "fedora": {"dnf": ["java-devel", "maven"]}
     },
     "gh": {
       "group": "dev",
       "description": "GitHub CLI",
       "macos": {"brew": ["gh"]},
       "ubuntu": {"apt": ["gh"]},
-      "arch": {"pacman": ["github-cli"]}
+      "arch": {"pacman": ["github-cli"]},
+      "fedora": {"dnf": ["gh"]}
     },
     "docker": {
       "group": "containers",
       "description": "Docker with Compose and Buildx (macOS: the docker CLI with Colima as the engine; start it with `colima start`)",
       "macos": {"brew": ["colima", "docker", "docker-compose", "docker-buildx"]},
       "ubuntu": {"apt": ["docker.io", "docker-buildx", "docker-compose-v2"], "steps": [["docker-group"]]},
-      "arch": {"pacman": ["docker", "docker-buildx", "docker-compose"], "steps": [["docker-group"]]}
+      "arch": {"pacman": ["docker", "docker-buildx", "docker-compose"], "steps": [["docker-group"]]},
+      "fedora": {"dnf": ["moby-engine", "docker-compose", "docker-buildx"], "steps": [["docker-group"]]}
+    },
+    "tailscale": {
+      "group": "network",
+      "description": "Tailscale (Linux: Tailscale's signed repositories, Arch's own package; signing in stays yours)",
+      "macos": {"cask": ["tailscale-app"], "steps": [["note", "Tailscale: open the Tailscale app and sign in"]]},
+      "ubuntu": {"apt": ["tailscale"], "before": [["signed-repo", "tailscale"]], "steps": [["enable-service", "tailscaled"]]},
+      "arch": {"pacman": ["tailscale"], "steps": [["enable-service", "tailscaled"]]},
+      "fedora": {"dnf": ["tailscale"], "before": [["signed-repo", "tailscale"]], "steps": [["enable-service", "tailscaled"]]},
+      "steps": [["note", "Tailscale: sign in yourself with `sudo tailscale up` (Linux); the installer never does"]]
     },
     "ghostty": {
       "group": "gui",
@@ -209,13 +251,15 @@
       "skip_on": ["omarchy"],
       "macos": {"cask": ["font-jetbrains-mono-nerd-font"]},
       "ubuntu": {"steps": [["nerd-font"]]},
-      "arch": {"pacman": ["ttf-jetbrains-mono-nerd"]}
+      "arch": {"pacman": ["ttf-jetbrains-mono-nerd"]},
+      "fedora": {"steps": [["nerd-font"]]}
     },
     "desktop-linux": {
       "group": "gui",
       "description": "fontconfig, Wayland clipboard and xdg-utils",
       "ubuntu": {"apt": ["fontconfig", "wl-clipboard", "xdg-utils"]},
-      "arch": {"pacman": ["fontconfig", "wl-clipboard", "xdg-utils"]}
+      "arch": {"pacman": ["fontconfig", "wl-clipboard", "xdg-utils"]},
+      "fedora": {"dnf": ["fontconfig", "wl-clipboard", "xdg-utils"]}
     },
     "claude": {
       "group": "agent",
@@ -224,6 +268,7 @@
       "macos": {},
       "ubuntu": {},
       "arch": {},
+      "fedora": {},
       "steps": [["npm-cli", "claude", "@anthropic-ai/claude-code"]]
     },
     "codex": {
@@ -233,6 +278,7 @@
       "macos": {},
       "ubuntu": {},
       "arch": {},
+      "fedora": {},
       "steps": [["npm-cli", "codex", "@openai/codex"]]
     },
     "cursor": {
@@ -248,6 +294,7 @@
       "macos": {},
       "ubuntu": {},
       "arch": {},
+      "fedora": {},
       "steps": [["claude-plugins"]]
     },
     "agent-layer": {
@@ -256,7 +303,27 @@
       "macos": {},
       "ubuntu": {},
       "arch": {},
+      "fedora": {},
       "steps": [["agent-layer"]]
+    },
+    "pi-ops": {
+      "group": "agent",
+      "description": "pi-ops, the chat tools for Claude Code chats in Rex (start, restart, compact, broadcast, snapshot, resume) into ~/.local/bin",
+      "requires": ["rex"],
+      "macos": {},
+      "ubuntu": {},
+      "arch": {},
+      "fedora": {},
+      "steps": [["tool-files", "pi-ops"]]
+    },
+    "pi-ops-boot": {
+      "group": "agent",
+      "description": "systemd user units that snapshot the running chats and resume them after boot (pi-ops snapshot, pi-ops resume)",
+      "requires": ["pi-ops"],
+      "ubuntu": {},
+      "arch": {},
+      "fedora": {},
+      "steps": [["pi-ops-boot"]]
     }
   },
   "bundles": {

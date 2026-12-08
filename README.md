@@ -4,10 +4,10 @@ How I set up a computer, and how I keep the AI agents on it in line. Take what's
 
 ## Install
 
-On a fresh machine, macOS, Ubuntu or Arch (Omarchy included):
+On a fresh machine, macOS, Ubuntu, Arch (Omarchy included) or Fedora:
 
 ```bash
-# macOS: xcode-select --install   Ubuntu: sudo apt install -y git   Arch: sudo pacman -S --needed git
+# macOS: xcode-select --install   Ubuntu: sudo apt install -y git   Arch: sudo pacman -S --needed git   Fedora: sudo dnf install -y git
 git clone https://github.com/piyushsatti/workbench ~/Source/workbench
 ~/Source/workbench/install/install.sh
 ```
@@ -100,6 +100,7 @@ Anything that only belongs on one machine goes in a `*.local` file next to the m
 - **[workspaces](tools/workspaces/)** starts an agent only from folders I've allowed, always inside tmux, and logs every launch. It's a small Go binary that sits in front of `claude` and `codex`.
 - **[agent-tmux](tools/agent-tmux/)** is an MCP server that lets an agent open its own tmux windows and panes and do its work where I can watch it. It can type into its own panes but never presses Enter, and it won't touch a pane it didn't open.
 - **[snippets](tools/snippets/)** are small reusable instructions ("don't commit", "plan first") that ride along with every prompt until you switch them off.
+- **[pi-ops](tools/pi-ops/)** runs the Claude Code chats I keep in [Rex](https://superlogical.com) panes: starts a helper chat on a brief, restarts or compacts a chat and checks it came back, sends one rule to many chats, and resumes them all after a reboot. Every send first checks that the chat is idle, its input box is empty and no prompt is showing. Rex is closed source and still a preview; it's my terminal, so it's in the installer anyway (`--pick rex`, packaged for Fedora only).
 - **[workbench](tools/cli/)** is the front door: `workbench install`, `workbench update`, `workbench dotfiles diff`, `workbench deploy`.
 - **[cc-status](agent/claude/)** is a Claude Code footer showing rate limits, context use and what's loaded into memory.
 
@@ -114,5 +115,6 @@ Decisions, and the questions that are still open, are in [docs/decisions.md](doc
 ```bash
 uv run python -B -m unittest discover -s scripts/tests
 uv run python -B -m unittest discover -s install/tests
+uv run python -B -m unittest discover -s tools/pi-ops/tests
 uv run python -B scripts/lint_plugins.py
 ```
