@@ -328,11 +328,23 @@ class NewItemTests(unittest.TestCase):
         self.assertIn("already configured", ctx.notes[0])
 
     def test_a_key_with_the_wrong_fingerprint_is_refused(self):
-        with mock.patch.object(steps, "key_fingerprints", lambda key, env: ["0" * 40]), \
+        with mock.patch.object(steps, "primary_fingerprints", lambda key, env: ["0" * 40]), \
                 mock.patch("urllib.request.urlopen", mock.mock_open(read_data=b"key")), \
                 tempfile.TemporaryDirectory() as temp, \
                 self.assertRaisesRegex(RuntimeError, "repository not added"):
             steps.fetch_checked_key("https://example.invalid/key", "A" * 40, temp)
+
+    def test_a_key_file_with_a_second_primary_key_is_refused(self):
+        with mock.patch.object(steps, "primary_fingerprints", lambda key, env: ["A" * 40, "B" * 40]), \
+                mock.patch("urllib.request.urlopen", mock.mock_open(read_data=b"key")), \
+                tempfile.TemporaryDirectory() as temp, \
+                self.assertRaisesRegex(RuntimeError, "want exactly"):
+            steps.fetch_checked_key("https://example.invalid/key", "A" * 40, temp)
+
+    def test_primary_fingerprints_skip_subkeys(self):
+        colons = "pub:-:4096\nfpr:::::::::AAAA:\nuid:-\nsub:-\nfpr:::::::::SUB1:\npub:-\nfpr:::::::::BBBB:\n"
+        with mock.patch.object(steps.subprocess, "run", return_value=mock.Mock(stdout=colons)):
+            self.assertEqual(steps.primary_fingerprints("k", {}), ["AAAA", "BBBB"])
 
     def test_pi_ops_copies_its_install_json_files(self):
         ctx = self.context("fedora", ["pi-ops"], Fedora())

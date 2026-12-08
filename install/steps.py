@@ -256,26 +256,41 @@ SIGNED_REPOS = {
     },
 }
 DNF_REPOS = "/etc/yum.repos.d"
+RPM_KEYS = "/etc/pki/rpm-gpg"
 
 
-def key_fingerprints(key, env):
-    """The fingerprints in a key file, primary key first."""
+def primary_fingerprints(key, env):
+    """The primary keys' fingerprints in a key file, one per `pub` record (subkey fingerprints left out)."""
     shown = subprocess.run(["gpg", "--batch", "--with-colons", "--show-keys", str(key)],
                            capture_output=True, text=True, env=env, check=True).stdout
-    return [line.split(":")[9] for line in shown.splitlines() if line.startswith("fpr:")]
+    out, after_pub = [], False
+    for line in shown.splitlines():
+        kind = line.split(":", 1)[0]
+        if kind == "fpr" and after_pub:
+            out.append(line.split(":")[9])
+        after_pub = kind == "pub"
+    return out
 
 
 def fetch_checked_key(url, fingerprint, temp):
-    """Download a signing key into temp and return its path; raise unless its primary fingerprint is the expected one."""
-    key = Path(temp) / "key"
+    """Download a signing key and return (armored, binary) exports of the pinned key alone.
+
+    The file must hold exactly one primary key, with the pinned fingerprint. Only that key is exported, so nothing
+    else in the download can end up trusted.
+    """
+    key = Path(temp) / "download"
     with urllib.request.urlopen(url, timeout=120) as response:
         key.write_bytes(response.read())
     env = dict(os.environ, GNUPGHOME=str(Path(temp) / "gnupg"))
     Path(env["GNUPGHOME"]).mkdir(mode=0o700)
-    prints = key_fingerprints(key, env)
-    if prints[:1] != [fingerprint]:
-        raise RuntimeError(f"{url}: primary key fingerprint {prints[:1]}, want {fingerprint}; repository not added")
-    return key, env
+    prints = primary_fingerprints(key, env)
+    if prints != [fingerprint]:
+        raise RuntimeError(f"{url}: primary keys {prints}, want exactly [{fingerprint}]; repository not added")
+    subprocess.run(["gpg", "--batch", "--quiet", "--import", str(key)], env=env, check=True)
+    armored, binary = Path(temp) / "key.asc", Path(temp) / "key.gpg"
+    subprocess.run(["gpg", "--batch", "--armor", "--output", str(armored), "--export", fingerprint], env=env, check=True)
+    subprocess.run(["gpg", "--batch", "--output", str(binary), "--export", fingerprint], env=env, check=True)
+    return armored, binary
 
 
 def configured(folder, needle):
@@ -307,12 +322,15 @@ def signed_repo(ctx, name):
 
         def run_dnf():
             with tempfile.TemporaryDirectory() as temp:
-                key, _ = fetch_checked_key(spec["key"], repo["fingerprint"], temp)
+                armored, _ = fetch_checked_key(spec["key"], repo["fingerprint"], temp)
+                # gpgkey points at the local copy of the checked key, never the URL: dnf can only trust that key.
+                local_key = f"{RPM_KEYS}/RPM-GPG-KEY-{spec['id']}"
                 text = "\n".join([f"[{spec['id']}]", f"name={spec['name']}", f"baseurl={spec['baseurl']}", "enabled=1",
-                                  "gpgcheck=1", "repo_gpgcheck=1", f"gpgkey={spec['key']}"]) + "\n"
+                                  "gpgcheck=1", "repo_gpgcheck=1", f"gpgkey=file://{local_key}"]) + "\n"
                 source = Path(temp) / "repo"
                 source.write_text(text)
-                subprocess.run([*sudo, "rpm", "--import", str(key)], check=True)
+                subprocess.run([*sudo, "install", "-D", "-m", "0644", str(armored), local_key], check=True)
+                subprocess.run([*sudo, "rpm", "--import", local_key], check=True)
                 subprocess.run([*sudo, "install", "-m", "0644", str(source), f"{DNF_REPOS}/{spec['id']}.repo"], check=True)
         return [Action(f"add {spec['name']} dnf repository (key fingerprint checked)", func=run_dnf)]
     if configured("/etc/apt/sources.list.d", spec["uri"]) or configured("/etc/apt/sources.list", spec["uri"]):
@@ -323,12 +341,7 @@ def signed_repo(ctx, name):
         if not codename:
             raise RuntimeError("no Ubuntu codename in /etc/os-release")
         with tempfile.TemporaryDirectory() as temp:
-            key, env = fetch_checked_key(spec["key"].format(codename=codename), repo["fingerprint"], temp)
-            keyring = Path(temp) / "keyring.gpg"
-            if key.read_bytes().startswith(b"-----BEGIN"):
-                subprocess.run(["gpg", "--batch", "--dearmor", "--output", str(keyring), str(key)], env=env, check=True)
-            else:
-                keyring = key
+            _, keyring = fetch_checked_key(spec["key"].format(codename=codename), repo["fingerprint"], temp)
             source = Path(temp) / "list"
             source.write_text(f"deb [signed-by={spec['keyring']}] {spec['uri']} {codename} main\n")
             subprocess.run([*sudo, "install", "-D", "-m", "0644", str(keyring), spec["keyring"]], check=True)
