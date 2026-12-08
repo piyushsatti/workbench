@@ -329,11 +329,65 @@ class HelperTests(Base):
         brief.write_text("x")
         with mock.patch.object(core, "start_window", return_value=(BLOCK, "w1")), \
                 mock.patch.object(core, "Events", return_value=mock.MagicMock()), \
-                mock.patch.object(core, "send", return_value=(True, "")), \
+                mock.patch.object(core, "send", return_value=(True, "")) as send, \
+                mock.patch.object(core, "close_window", return_value=True) as close, \
                 mock.patch.object(core, "wait_launch", return_value=("form", "a permission or trust prompt is showing")):
             ok, line, _ = helper.start("docs", str(brief), None, None, False, self.log)
         self.assertFalse(ok)
         self.assertIn("stopped at a form", line)
+        self.assertIn("window closed", line)
+        close.assert_called_once_with("w1")
+        self.assertEqual(send.call_count, 1)  # the brief pointer was never sent
+        self.assertFalse(Path(core.cfg()["record_file"]).exists())
+
+    def test_failed_start_says_when_its_window_stays(self):
+        brief = self.dir / "brief.md"
+        brief.write_text("x")
+        with mock.patch.object(core, "start_window", return_value=(BLOCK, "w1")), \
+                mock.patch.object(core, "Events", return_value=mock.MagicMock()), \
+                mock.patch.object(core, "send", return_value=(True, "")), \
+                mock.patch.object(core, "close_window", return_value=False), \
+                mock.patch.object(core, "wait_launch", return_value=("timeout", "")):
+            ok, line, _ = helper.start("docs", str(brief), None, None, False, self.log)
+        self.assertFalse(ok)
+        self.assertIn("window w1 could NOT be closed", line)
+
+    def test_started_chat_is_closed_when_the_brief_is_held(self):
+        brief = self.dir / "brief.md"
+        brief.write_text("x")
+        with mock.patch.object(core, "start_window", return_value=(BLOCK, "w1")), \
+                mock.patch.object(core, "Events", return_value=mock.MagicMock()), \
+                mock.patch.object(core, "send", side_effect=[(True, ""), (False, "the input box holds typed text")]), \
+                mock.patch.object(core, "close_window", return_value=True) as close, \
+                mock.patch.object(core, "wait_launch", return_value=("ready", "")):
+            ok, line, _ = helper.start("docs", str(brief), None, None, False, self.log)
+        self.assertFalse(ok)
+        self.assertIn("brief pointer held", line)
+        close.assert_called_once_with("w1")
+
+    def test_launch_waits_out_a_notice_that_clears(self):
+        # agy's news banner after an update reads as blocked, then the chat is idle
+        states = iter(["blocked", "blocked", "idle"])
+        ev = mock.MagicMock()
+        with mock.patch.object(core, "state_of", lambda b: next(states)), \
+                mock.patch.object(core, "prompt_showing", return_value="the chat is blocked at a prompt"):
+            self.assertEqual(core.wait_launch(BLOCK, ev, 60, settle=30), ("ready", ""))
+
+    def test_launch_stops_at_a_form_that_stays(self):
+        clock = iter(range(0, 1000, 10))
+        with mock.patch.object(core, "state_of", return_value="blocked"), \
+                mock.patch.object(core, "prompt_showing", return_value="the chat is blocked at a prompt"), \
+                mock.patch.object(core.time, "monotonic", lambda: next(clock)):
+            self.assertEqual(core.wait_launch(BLOCK, mock.MagicMock(), 180, settle=30),
+                             ("form", "the chat is blocked at a prompt"))
+
+    def test_launch_reports_a_form_still_showing_at_the_deadline(self):
+        clock = iter(range(0, 1000, 10))
+        with mock.patch.object(core, "state_of", return_value="blocked"), \
+                mock.patch.object(core, "prompt_showing", return_value="a question form is showing"), \
+                mock.patch.object(core.time, "monotonic", lambda: next(clock)):
+            self.assertEqual(core.wait_launch(BLOCK, mock.MagicMock(), 25, settle=30),
+                             ("form", "a question form is showing"))
 
     def test_close_needs_a_folded_status_file(self):
         with mock.patch.object(core, "chat_status", return_value={"state": "done", "pid": 1}):

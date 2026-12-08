@@ -42,6 +42,7 @@ EVENTS_CAP = 28800  # seconds (8 h): the stream stops at this lifetime even if i
 FORM_MARKERS = ("Esc to cancel", "Enter to select", "Do you want to proceed?", "Yes, I trust this folder",
                 "Do you trust the contents of this directory?")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+FORM_SETTLE = 30  # seconds a form must stay before a launch counts as stopped at it
 BORDER = re.compile(r"^\s*(?:[─━╌╰└┗]|-{5,})")
 
 
@@ -394,25 +395,35 @@ def start_window(label, cwd, command=None):
 
 
 def close_window(window_id):
-    """Close a window this toolset opened (test chats only)."""
-    if window_id:
-        rex("window", "close", *session_args(), window_id)
+    """Close a window this toolset opened (test chats and failed starts only); True when closed."""
+    if not window_id:
+        return False
+    return rex("window", "close", *session_args(), window_id).returncode == 0
 
 
-def wait_launch(block, ev, timeout):
+def wait_launch(block, ev, timeout, settle=FORM_SETTLE):
     """Wait for a fresh chat to become idle, or to stop at a form.
 
-    Returns (outcome, reason): ("ready", ""), ("form", why) at once when a permission,
-    trust or question form shows, or ("timeout", "") at the deadline.
+    Returns (outcome, reason): ("ready", ""), ("form", why) once a permission,
+    trust or question form has shown for ``settle`` seconds without a break, or
+    ("timeout", "") at the deadline. The wait for a form to settle is there
+    because a harness can draw a notice at launch that clears by itself (agy's
+    news banner after an update reads as ``blocked`` for a while).
     """
     end = time.monotonic() + timeout
+    since = None
     while (left := end - time.monotonic()) > 0:
         if state_of(block) in READY:
             return "ready", ""
-        if (form := prompt_showing(block)):
+        form = prompt_showing(block)
+        if not form:
+            since = None
+        elif since is None:
+            since = time.monotonic()
+        elif time.monotonic() - since >= settle:
             return "form", form
         ev.next_block_event(block, min(5.0, left))
-    return "timeout", ""
+    return ("form", form) if since is not None else ("timeout", "")
 
 
 def own_state_events(ev, block, timeout, pred=lambda rec: True):

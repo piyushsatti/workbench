@@ -31,7 +31,7 @@ workbench install --pick pi-ops-boot    # Linux: also the snapshot timer and the
 
 | Command | What it does |
 |---|---|
-| `pi-ops helper start --work W --brief FILE [--harness claude\|grok\|agy] [--model M] [--effort E] [--main]` | Opens a window titled `host:W` in the caller's Rex session, starts the chat (Claude Code by default) in `workdir`, waits until it is ready (or stops at a form), then sends it the brief's path. `--main` turns Remote Control on (Claude Code and agy). |
+| `pi-ops helper start --work W --brief FILE [--harness claude\|grok\|agy] [--model M] [--effort E] [--main]` | Opens a window titled `host:W` in the caller's Rex session, starts the chat (Claude Code by default) in `workdir`, waits until it is ready, then sends it the brief's path. A form that stays 30 s stops the start; a start that fails closes the window it opened and says so (or says the window could not be closed). `--main` turns Remote Control on (Claude Code and agy). |
 | `pi-ops helper read BLOCK [--work W]` | The chat's state, input box, any form, the last lines of its pane, and the "Waiting on the user" part of `<status_dir>/W-status.md`. |
 | `pi-ops helper close BLOCK --work W [--path P ...]` | Refuses unless the chat is done, its status file records the fold, and its folder is not a linked git worktree with uncommitted work in its own paths. Copies the status file to the state folder, then sends `/exit`. |
 | `pi-ops restart BLOCK ... [--model M] [--effort E] [--note TEXT]` | Exits the chat, resumes the same session with the same flags in the same folder, waits for it, and sends the note. A chat started as a fork (`--fork-session`) resumes as itself, not as a new fork of its parent. |

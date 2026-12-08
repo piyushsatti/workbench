@@ -65,26 +65,39 @@ def start(work, brief, model, effort, main, log, name="claude"):
     session = str(uuid.uuid4()) if name == "grok" else None
     block, window = core.start_window(title, core.cfg()["workdir"])
     cmd = start_command(name, work, model, effort, main, session)
+    try:
+        why = _launch(block, cmd, brief, log)
+    except BaseException:
+        core.close_window(window)
+        raise
+    if why:
+        # nothing was briefed and the chat has no turns: do not leave it behind
+        gone = "window closed" if core.close_window(window) else f"window {window} could NOT be closed; close it by hand"
+        return False, f"{why}; {gone}", block
+    pending_record("session-started", f"helper {title} ({name}) started in {block}", "")
+    extra = f", session {session}" if session else ""
+    return True, f"{title} ({name}) started in {block} (window {window}{extra}), brief {brief}", block
+
+
+def _launch(block, cmd, brief, log):
+    """Run the start command in a fresh shell pane and send the brief pointer; '' when done, else why not."""
     ev = core.Events()
     try:
         # the new pane is a shell: the chat-idle check does not apply yet; box and form checks do
         ok, why = core.send(block, cmd, log=log, need_idle=False)
         if not ok:
-            return False, f"start command held: {why}", block
+            return f"start command held: {why}"
         outcome, why = core.wait_launch(block, ev, 180)
         if outcome == "form":
-            return False, f"chat stopped at a form, not started: {why}", block
+            return f"chat stopped at a form, not started: {why}"
         if outcome != "ready":
-            return False, "chat did not start in 180 s", block
-        text = config.say(core.cfg(), BRIEF_POINTER.format(brief=brief))
-        ok, why = core.send(block, text, log=log)
+            return "chat did not start in 180 s"
+        ok, why = core.send(block, config.say(core.cfg(), BRIEF_POINTER.format(brief=brief)), log=log)
         if not ok:
-            return False, f"brief pointer held: {why}", block
+            return f"brief pointer held: {why}"
+        return ""
     finally:
         ev.close()
-    pending_record("session-started", f"helper {title} ({name}) started in {block}", "")
-    extra = f", session {session}" if session else ""
-    return True, f"{title} ({name}) started in {block} (window {window}{extra}), brief {brief}", block
 
 
 def read(block, work):

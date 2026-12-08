@@ -29,7 +29,11 @@ Harnesses, 2026-12-08 (grok 1.0.106 with its fast model, agy 1.5.25 at low effor
 | 2026-12-08 03:13 | all | `snapshot` | ok: grok and agy chats listed with harness, flags and `WORKDB_WORK` (title `host:<work>`) |
 | 2026-12-08 03:13 | grok, agy | `resume --only` (two closed test chats) | ok: both launched and idle on their own sessions; a second run reported both "already running" |
 | 2026-12-08 03:14 | all | `helper close` (four test chats) | ok |
+| 2026-12-08 04:18 | grok | `helper start` in an untrusted folder (trust prompt) | ok: held for the 30 s a form must stay, then failed with "stopped at a form"; its window was closed and no grok process was left |
+| 2026-12-08 04:19 | agy | `helper start` (agy 1.5.26) | ok: ready, brief pointer sent |
 
 A trust prompt shows in Rex as state `blocked` for grok (seen live when it was started in an untrusted folder); pi-ops holds every send to a blocked chat. The same for agy was not seen live (agy's folder was trusted).
+
+agy's news banner, seen on its first launch after it updated itself ("... esc to dismiss"), also read as `blocked`: on 2026-12-08 a `helper start` failed so, at agy's first launch after its 1.5.25 to 1.5.26 update, though agy's own log shows it ready for input 0.12 s after launch, so it was not slow. Rex showed the chat idle about a minute later. Since then a launch waits until a form has stayed 30 s before it gives up, and a failed `helper start` closes the window it opened (its chat has no turns and was never briefed); when the close fails it says so. The banner did not show again, so the 30 s wait is not proven against it live.
 
 Not run live here: `resume` launching a Claude Code chat, `broadcast`, `sweep rename`, `watch`, `quotes`. They were run live on an earlier copy of these tools before the move into workbench (same logic, machine paths since moved into the config); the unit tests cover the changed parts.
