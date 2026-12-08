@@ -28,21 +28,31 @@ def cwd_of(pid):
 
 
 def session_id_of(pid, argv):
-    """Return the chat's session id: --resume value, else Claude's own session file."""
-    if "--resume" in argv or "-r" in argv:
-        i = argv.index("--resume") if "--resume" in argv else argv.index("-r")
-        if i + 1 < len(argv):
-            return argv[i + 1]
+    """Return the chat's own session id: Claude's session file first, else the --resume value.
+
+    The session file comes first because a chat started with ``--resume PARENT
+    --fork-session`` runs under a new id; its --resume value names the parent.
+    """
     try:
-        return json.load(open(os.path.expanduser(f"~/.claude/sessions/{pid}.json"))).get("sessionId", "")
-    except (OSError, ValueError):
-        return ""
+        with open(os.path.expanduser(f"~/.claude/sessions/{pid}.json")) as f:
+            sid = json.load(f).get("sessionId", "")
+    except (OSError, ValueError, AttributeError):
+        sid = ""
+    if sid:
+        return sid
+    for flag in ("--resume", "-r"):
+        if flag in argv:
+            i = argv.index(flag)
+            if i + 1 < len(argv):
+                return argv[i + 1]
+    return ""
 
 
 def resume_argv(argv, session, model=None, effort=None):
     """Rebuild the claude command line to resume ``session`` with the same flags.
 
-    The old --resume value (if any) is dropped; --model and --effort are replaced
+    The old --resume value (if any) and --fork-session are dropped, so the chat
+    resumes as itself instead of forking again; --model and --effort are replaced
     only when an override is given.
     """
     out = [argv[0]]
@@ -52,6 +62,9 @@ def resume_argv(argv, session, model=None, effort=None):
         has_value = i + 1 < len(argv) and not argv[i + 1].startswith("-")
         if a in ("--resume", "-r"):
             i += 2 if has_value else 1
+            continue
+        if a == "--fork-session":
+            i += 1
             continue
         if a in ("--model", "--effort") and ((a == "--model" and model) or (a == "--effort" and effort)):
             i += 2 if has_value else 1

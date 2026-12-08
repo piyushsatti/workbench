@@ -172,10 +172,18 @@ class RestartTests(Base):
         self.assertEqual(restart.resume_argv(argv, "new", model="haiku"),
                          ["claude", "-n", "box:x", "--effort", "high", "--resume", "new", "--model", "haiku"])
 
-    def test_session_id_from_the_command_line_first(self):
-        self.assertEqual(restart.session_id_of(1, ["claude", "--resume", "abc"]), "abc")
-        with mock.patch("builtins.open", side_effect=OSError):
-            self.assertEqual(restart.session_id_of(1, ["claude"]), "")
+    def test_resume_argv_drops_fork_session(self):
+        argv = ["claude", "--resume", "parent", "--fork-session", "-n", "box:x"]
+        self.assertEqual(restart.resume_argv(argv, "child"), ["claude", "-n", "box:x", "--resume", "child"])
+
+    def test_session_id_from_the_session_file_first(self):
+        sessions = self.dir / ".claude" / "sessions"
+        sessions.mkdir(parents=True)
+        (sessions / "7.json").write_text(json.dumps({"sessionId": "child"}))
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}):
+            self.assertEqual(restart.session_id_of(7, ["claude", "--resume", "parent", "--fork-session"]), "child")
+            self.assertEqual(restart.session_id_of(8, ["claude", "--resume", "abc"]), "abc")
+            self.assertEqual(restart.session_id_of(8, ["claude"]), "")
 
     def test_no_live_process_is_reported(self):
         with mock.patch.object(core, "chat_status", return_value=None):
