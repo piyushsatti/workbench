@@ -31,6 +31,10 @@ def _transcript_has(block, text):
 def run(block, focus, continuation, handoff, log):
     """Compact one chat; return (ok, one-line outcome)."""
     core.protect(block)
+    st = core.chat_status(block)
+    if st and st["harness"] != "claude":
+        # queuing a continuation behind /compact is checked on Claude Code only
+        return False, f"{block}: compact supports Claude Code chats only; this one runs {st['harness']}"
     if len(focus) > FOCUS_LIMIT:
         return False, f"focus is {len(focus)} characters; limit is {FOCUS_LIMIT}"
     if not core.wait_for(block, core.turn_ended(block), 900):

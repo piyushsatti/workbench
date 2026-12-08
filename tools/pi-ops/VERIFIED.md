@@ -13,4 +13,23 @@ Live checks, one row per run. Machine: Fedora 44, Rex 1.0.2-preview.1, Claude Co
 | 2026-12-08 00:50 | `pi-ops snapshot --out <scratch>` | ok: 19 chats, the same count as the machine's existing snapshot |
 | 2026-12-08 00:51 | `pi-ops resume --snapshot <scratch> --only <two running chats>` | ok: both reported "already running; not resumed"; nothing launched |
 
-Not run live here: `resume` launching a chat, `broadcast`, `sweep rename`, `watch`, `quotes`. They were run live on an earlier copy of these tools before the move into workbench (same logic, machine paths since moved into the config); the unit tests cover the changed parts.
+Harnesses, 2026-12-08 (grok 1.0.106 with its fast model, agy 1.5.25 at low effort, Claude Code with a small model). Each test chat was started and closed by the run; every chat already open was protected.
+
+| Date (UTC) | Harness | Command | Result |
+|---|---|---|---|
+| 2026-12-08 03:07 | grok | `helper start --harness grok` | ok: started with `WORKDB_WORK` and a set session id; ready; brief pointer sent; it replied as the brief asked |
+| 2026-12-08 03:08 | grok | pre-send check | ok: allowed when idle with an empty box; held for a typed draft ("input box holds typed text"); allowed once it was cleared; held while a turn ran ("chat is working"); allowed after it |
+| 2026-12-08 03:08 | grok | `restart --note` | ok: `/exit`, resumed with `-r <same id>` and `WORKDB_WORK` kept; the session's history holds the brief, the earlier turn and the note |
+| 2026-12-08 03:09 | grok | `helper close` | ok: process ended |
+| 2026-12-08 03:09 | agy | `helper start --harness agy` | ok, as for grok (agy takes no set id; its id is read once the first message is sent) |
+| 2026-12-08 03:10 | agy | pre-send check | ok, the same five results as grok (after a fix: agy draws its rules in its placeholder grey) |
+| 2026-12-08 03:10 | agy | `restart --note` | ok: resumed with `--conversation <same id>`; the conversation holds every turn |
+| 2026-12-08 03:11 | claude | `helper start`, pre-send check, `restart --note` | ok, the same results |
+| 2026-12-08 03:13 | claude | `restart` of a chat started with `--resume <parent> --fork-session` | ok: resumed as the fork's own id, without `--fork-session`; the fork's transcript holds its turns and the note |
+| 2026-12-08 03:13 | all | `snapshot` | ok: grok and agy chats listed with harness, flags and `WORKDB_WORK` (title `host:<work>`) |
+| 2026-12-08 03:13 | grok, agy | `resume --only` (two closed test chats) | ok: both launched and idle on their own sessions; a second run reported both "already running" |
+| 2026-12-08 03:14 | all | `helper close` (four test chats) | ok |
+
+A trust prompt shows in Rex as state `blocked` for grok (seen live when it was started in an untrusted folder); pi-ops holds every send to a blocked chat. The same for agy was not seen live (agy's folder was trusted).
+
+Not run live here: `resume` launching a Claude Code chat, `broadcast`, `sweep rename`, `watch`, `quotes`. They were run live on an earlier copy of these tools before the move into workbench (same logic, machine paths since moved into the config); the unit tests cover the changed parts.

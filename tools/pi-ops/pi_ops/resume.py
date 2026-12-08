@@ -6,7 +6,9 @@ Layout: one Rex session per work; a work's main chat is its first window, labell
 listed uses its work part (after ``host:``) for both. Each chat gets a new shell
 window, started in the folder it ran in, and is resumed with its own flags plus
 ``resume.base_flags``; only chats that had Remote Control get it back. No prompt
-is sent to a resumed chat.
+is sent to a resumed chat. grok and agy chats are resumed with their own resume
+flag and their saved WORKDB_WORK; ``resume.base_flags`` are Claude Code flags and
+go to Claude Code chats only.
 """
 
 import glob
@@ -17,7 +19,7 @@ import shlex
 import subprocess
 import time
 
-from . import core
+from . import core, harness, snapshot
 
 BLOCK = re.compile(r"block:[0-9a-f-]{36}")
 
@@ -38,7 +40,8 @@ def load(path):
             else:
                 flags.append(c["flags"][i])
                 i += 1
-        out.append({"session": c["session"], "title": c["title"], "cwd": c.get("cwd") or "", "flags": flags, "rc": rc})
+        out.append({"session": c["session"], "title": c["title"], "cwd": c.get("cwd") or "", "flags": flags, "rc": rc,
+                    "harness": c.get("harness", "claude"), "env": c.get("env") or {}})
     return out
 
 
@@ -61,13 +64,19 @@ def strip_pairs(flags, base):
     return out
 
 
-def command(chat, base_flags):
+def command(chat, base_flags, commands=None):
     """The shell command that resumes one chat."""
-    parts = ["claude", "--resume", chat["session"], *strip_pairs(chat["flags"], base_flags), *base_flags,
-             "-n", chat["title"]]
-    if chat["rc"]:
-        parts += ["--remote-control", chat["title"]]
-    return shlex.join(parts)
+    name = chat.get("harness", "claude")
+    program = (commands or {}).get(name, name)
+    env = " ".join(f"{k}={shlex.quote(v)}" for k, v in sorted((chat.get("env") or {}).items()))
+    if name == "claude":
+        parts = [program, "--resume", chat["session"], *strip_pairs(chat["flags"], base_flags), *base_flags,
+                 "-n", chat["title"]]
+        if chat["rc"]:
+            parts += ["--remote-control", chat["title"]]
+    else:
+        parts = [program, *chat["flags"], harness.get(name).resume_flag, chat["session"]]
+    return (env + " " if env else "") + shlex.join(parts)
 
 
 def place(title, layout):
@@ -79,8 +88,8 @@ def place(title, layout):
 
 
 def running_sessions(sessions_dir="~/.claude/sessions"):
-    """Session ids of the claude chats running now."""
-    out = set()
+    """Session ids of the chats running now: Claude Code's session files, then grok and agy processes."""
+    out = {c["session"] for c in snapshot.running_others()}
     for path in glob.glob(os.path.join(os.path.expanduser(sessions_dir), "*.json")):
         try:
             with open(path, encoding="utf8") as handle:
@@ -145,7 +154,7 @@ def run(snapshot, into, only, skip, log):
         if not found:
             yield False, f"{title}: window failed: {out.stderr.strip()}"
             continue
-        core.rex("send", "-s", target, "--submit", "-b", found.group(0), command(chat, r.get("base_flags", [])))
+        core.rex("send", "-s", target, "--submit", "-b", found.group(0), command(chat, r.get("base_flags", []), cfg["commands"]))
         log("resumed", title, found.group(0))
         for window in placeholder:  # the empty shell a fresh session starts with
             core.rex("window", "close", window, "-s", target)

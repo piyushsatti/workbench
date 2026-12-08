@@ -24,6 +24,7 @@ from pi_ops import (
     compact,
     config,
     core,
+    harness,
     helper,
     quotes,
     restart,
@@ -107,8 +108,39 @@ class CoreTests(Base):
         records = {"records": [{"app": "claude-code", "id": "t1", "state": "working", "owner": {"pid": 7}},
                                {"app": "claude-code", "state": "done", "owner": {"pid": 7}}]}
         with mock.patch.object(core, "rex_json", return_value=records):
-            self.assertEqual(core.chat_status(BLOCK), {"state": "done", "pid": 7})
+            self.assertEqual(core.chat_status(BLOCK), {"state": "done", "pid": 7, "harness": "claude"})
             self.assertTrue(core.background_busy(BLOCK, 7))
+
+    def test_chat_status_names_the_harness(self):
+        for app, name in (("grok", "grok"), ("antigravity", "agy")):
+            records = {"records": [{"app": app, "state": "idle", "owner": {"pid": 9}}]}
+            with mock.patch.object(core, "rex_json", return_value=records):
+                self.assertEqual(core.chat_status(BLOCK), {"state": "idle", "pid": 9, "harness": name})
+        with mock.patch.object(core, "rex_json", return_value={"records": [{"app": "vim", "state": "idle"}]}):
+            self.assertIsNone(core.chat_status(BLOCK))
+
+    def test_draft_reads_the_grok_box(self):
+        top, bottom = "  ╭" + "─" * 20 + "╮", "  ╰" + "─" * 10 + " Grok 4.7 ─╯"
+        with self.screen(top, "  │ ❯" + " " * 18 + "│", bottom, "", "  Shift+Tab:mode  │  Ctrl+.:shortcuts"):
+            self.assertEqual(core.draft(BLOCK, "grok"), "")
+        with self.screen(top, "  │ ❯ typed draft" + " " * 6 + "│", bottom):
+            self.assertEqual(core.draft(BLOCK, "grok"), "typed draft")
+        with self.screen(top, "  │ ❯ line one     │", "  │   line two     │", bottom):
+            self.assertEqual(core.draft(BLOCK, "grok"), "line one\n   line two")
+
+    def test_draft_reads_the_agy_box_and_drops_its_grey_placeholder(self):
+        rule = "─" * 30
+        with self.screen("> Reply with ok.", "", "  ok", rule,
+                         "\x1b[0m\x1b[38;5;12m>\x1b[0m \x1b[0m\x1b[38;5;8mAuto mode: edits auto-approved\x1b[0m",
+                         "\x1b[0m\x1b[38;5;8m" + rule + "\x1b[0m",
+                         "\x1b[0m\x1b[38;5;8m? for shortcuts\x1b[23C\x1b[0m\x1b[38;5;3mauto\x1b[0m"):
+            self.assertEqual(core.draft(BLOCK, "agy"), "")
+        with self.screen(rule, "\x1b[0m\x1b[38;5;12m>\x1b[0m typed draft", rule):
+            self.assertEqual(core.draft(BLOCK, "agy"), "typed draft")
+
+    def test_a_blocked_chat_holds_a_send(self):
+        with mock.patch.object(core, "chat_status", return_value={"state": "blocked", "pid": 1, "harness": "grok"}):
+            self.assertEqual(core.prompt_showing(BLOCK), "the chat is blocked at a prompt")
 
     def test_form_markers_hold_a_send(self):
         with self.screen("Do you want to proceed?", "❯ 1. Yes"):
@@ -164,6 +196,14 @@ class CompactTests(Base):
         events.close.assert_called_once()
 
 
+class CompactHarnessTests(Base):
+    def test_compact_refuses_other_harnesses(self):
+        with mock.patch.object(core, "chat_status", return_value={"state": "idle", "pid": 1, "harness": "grok"}):
+            ok, line = compact.run(BLOCK, "f", "c", None, self.log)
+        self.assertFalse(ok)
+        self.assertIn("Claude Code chats only", line)
+
+
 class RestartTests(Base):
     def test_resume_argv_keeps_flags_and_replaces_the_session(self):
         argv = ["claude", "-n", "box:x", "--model", "opus", "--resume", "old", "--effort", "high"]
@@ -191,8 +231,68 @@ class RestartTests(Base):
         self.assertFalse(ok)
         self.assertIn("no live Claude process", line)
 
+    def test_resume_command_keeps_workdb_work(self):
+        line = restart.resume_command("/w d", ["/opt/grok", "-s", "X"], "X", name="grok", env={"WORKDB_WORK": "docs"})
+        self.assertEqual(line, "cd '/w d' && WORKDB_WORK=docs /opt/grok -r X")
+
+
+class HarnessTests(Base):
+    def test_harness_from_the_process(self):
+        self.assertEqual(harness.of_argv(["/home/u/.grok/bin/grok"]).name, "grok")
+        self.assertEqual(harness.of_argv(["grok"]).name, "grok")
+        self.assertEqual(harness.of_argv(["x"], "/home/u/.grok/downloads/grok-linux-x86_64").name, "grok")
+        self.assertEqual(harness.of_argv(["/home/u/.local/bin/agy"]).name, "agy")
+        self.assertEqual(harness.of_argv(["claude", "-n", "t"]).name, "claude")
+        self.assertIsNone(harness.of_argv(["node", "x"]))
+        self.assertIsNone(harness.of_argv(["/usr/bin/grok-bot"], "/opt/Grok Bot/grok-bot"))
+
+    def test_headless_runs_are_not_chats(self):
+        self.assertFalse(harness.get("agy").interactive(["agy", "-p", "hi"]))
+        self.assertFalse(harness.get("grok").interactive(["grok", "--single", "hi"]))
+        self.assertTrue(harness.get("grok").interactive(["grok", "-s", "X"]))
+
+    def test_grok_resume_drops_session_flags_and_the_prompt(self):
+        g = harness.get("grok")
+        argv = ["/opt/grok", "-s", "X", "--model", "grok-4.7", "--always-approve", "start here"]
+        self.assertEqual(harness.resume_argv(g, argv, "X"), ["/opt/grok", "--model", "grok-4.7", "--always-approve", "-r", "X"])
+        argv = ["grok", "-r", "PARENT", "--fork-session"]
+        self.assertEqual(harness.resume_argv(g, argv, "CHILD", effort="high"),
+                         ["grok", "-r", "CHILD", "--reasoning-effort", "high"])
+
+    def test_agy_resume_keeps_its_flags(self):
+        a = harness.get("agy")
+        argv = ["/home/u/.local/bin/agy", "--model", "m", "-r", "old", "--remote-control"]
+        self.assertEqual(harness.resume_argv(a, argv, "new"),
+                         ["/home/u/.local/bin/agy", "--model", "m", "--remote-control", "--conversation", "new"])
+
+    def test_grok_session_from_its_active_list(self):
+        (self.dir / ".grok").mkdir()
+        (self.dir / ".grok/active_sessions.json").write_text(json.dumps([{"session_id": "own", "pid": 5}]))
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}):
+            self.assertEqual(harness.get("grok").session_id(5, ["grok", "-r", "PARENT", "--fork-session"]), "own")
+            self.assertEqual(harness.get("grok").session_id(6, ["grok", "-r", "PARENT", "--fork-session"]), "")
+            self.assertEqual(harness.get("grok").session_id(6, ["grok", "-s", "SET"]), "SET")
+            self.assertEqual(harness.get("grok").session_id(6, ["grok", "-r", "ID"]), "ID")
+
+    def test_agy_session_from_its_open_conversation(self):
+        sid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        fd = self.dir / "proc/7/fd"
+        fd.mkdir(parents=True)
+        os.symlink(f"/home/u/.gemini/antigravity-cli/presence/{sid}.lock", fd / "9")
+        os.symlink("/dev/pts/3", fd / "0")
+        self.assertEqual(harness.get("agy").session_id(7, ["agy"], str(self.dir / "proc")), sid)
+        self.assertEqual(harness.get("agy").session_id(8, ["agy"], str(self.dir / "proc")), "")
+
 
 class HelperTests(Base):
+    def test_start_command_per_harness(self):
+        self.assertEqual(helper.start_command("claude", "docs", "opus"), "claude -n box:docs --model opus")
+        self.assertEqual(helper.start_command("grok", "docs", session="S"), "WORKDB_WORK=docs grok -s S")
+        self.assertEqual(helper.start_command("agy", "docs", effort="high", main=True),
+                         "WORKDB_WORK=docs agy --effort high --remote-control")
+        with self.assertRaises(ValueError):
+            helper.start_command("other", "docs")
+
     def test_title_uses_the_configured_host(self):
         self.assertEqual(helper.title_of("docs"), "box:docs")
 
@@ -368,7 +468,29 @@ class SnapshotTests(Base):
         (sessions / "42.json").write_text(json.dumps({"pid": 42, "sessionId": "sid", "kind": "interactive"}))
         (sessions / "43.json").write_text(json.dumps({"pid": 43, "sessionId": "gone", "kind": "interactive"}))
         self.assertEqual(snapshot.running(str(sessions), str(proc)),
-                         [{"session": "sid", "title": "box:docs", "flags": [], "cwd": str(self.dir)}])
+                         [{"session": "sid", "title": "box:docs", "flags": [], "cwd": str(self.dir), "harness": "claude"}])
+
+    def test_running_others_finds_grok_and_agy_chats_on_a_terminal(self):
+        proc = self.dir / "proc"
+        sid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+
+        def process(pid, argv, tty=True, extra=None):
+            (proc / pid / "fd").mkdir(parents=True)
+            (proc / pid / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+            os.symlink(str(self.dir), proc / pid / "cwd")
+            os.symlink("/dev/pts/1" if tty else "/dev/null", proc / pid / "fd/0")
+            for name, target in (extra or {}).items():
+                os.symlink(target, proc / pid / "fd" / name)
+        db = f"/h/.gemini/antigravity-cli/conversations/{sid}.db"
+        process("10", ["/h/.local/bin/agy", "--model", "m"], extra={"7": db})
+        process("11", ["agy", "-p", "hi"], extra={"7": db})
+        process("12", ["/h/.grok/bin/grok", "-s", "G"])
+        process("13", ["/h/.grok/bin/grok", "-s", "H"], tty=False)
+        with mock.patch.dict(os.environ, {"HOME": str(self.dir)}):
+            chats = sorted(snapshot.running_others(str(proc), host="box"), key=lambda c: c["harness"])
+        self.assertEqual(chats, [
+            {"session": sid, "title": "agy:aaaaaaaa", "flags": ["--model", "m"], "cwd": str(self.dir), "harness": "agy"},
+            {"session": "G", "title": "grok:G", "flags": [], "cwd": str(self.dir), "harness": "grok"}])
 
     def test_an_empty_list_never_overwrites(self):
         out = str(self.dir / "state/chats.json")
@@ -402,6 +524,14 @@ class ResumeTests(Base):
         chat = {"session": "a", "title": "box:main", "flags": ["--permission-mode", "auto", "--model", "opus"], "rc": True}
         self.assertEqual(resume.command(chat, ["--permission-mode", "auto"]),
                          "claude --resume a --model opus --permission-mode auto -n box:main --remote-control box:main")
+
+    def test_command_for_grok_and_agy(self):
+        chat = {"session": "G", "title": "box:docs", "flags": ["--model", "grok-4.7"], "rc": False,
+                "harness": "grok", "env": {"WORKDB_WORK": "docs"}}
+        self.assertEqual(resume.command(chat, ["--permission-mode", "auto"], {"grok": "/h/.grok/bin/grok"}),
+                         "WORKDB_WORK=docs /h/.grok/bin/grok --model grok-4.7 -r G")
+        chat = {"session": "A", "title": "agy:A", "flags": [], "rc": False, "harness": "agy", "env": {}}
+        self.assertEqual(resume.command(chat, []), "agy --conversation A")
 
     def test_place_uses_the_layout_or_the_work_part(self):
         self.assertEqual(resume.place("box:docs", {}), ("docs", "docs"))

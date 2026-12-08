@@ -1,17 +1,18 @@
 """restart: exit a chat, resume it on the same session, and prove it came back.
 
-Steps per chat: wait for its turn to end; refuse when its box holds typed text;
-read its argv and working folder from its live process; send /exit; wait for the
-process to end; resume with the same session id and flags in the same pane (a
-new shell window when Claude was the pane's own program); wait for its first done
-or idle with its new process; send an optional note.
+Works for every harness in harness.py (Claude Code, grok, agy); the harness is
+the one Rex reports for the chat. Steps per chat: wait for its turn to end;
+refuse when its box holds typed text; read its argv, working folder, session id
+and WORKDB_WORK from its live process; send /exit; wait for the process to end;
+resume with the same session id and flags in the same pane (a new shell window
+when the chat was the pane's own program); wait for its first done or idle with
+its new process; send an optional note.
 """
 
-import json
 import os
 import shlex
 
-from . import core
+from . import core, harness
 
 SHELLS = {"bash", "zsh", "sh", "fish"}
 
@@ -27,56 +28,25 @@ def cwd_of(pid):
     return os.readlink(f"/proc/{pid}/cwd")
 
 
-def session_id_of(pid, argv):
-    """Return the chat's own session id: Claude's session file first, else the --resume value.
+def session_id_of(pid, argv, name="claude"):
+    """Return the chat's own session id (see harness.py for where each harness keeps it)."""
+    return harness.get(name).session_id(pid, argv)
 
-    The session file comes first because a chat started with ``--resume PARENT
-    --fork-session`` runs under a new id; its --resume value names the parent.
+
+def resume_argv(argv, session, model=None, effort=None, name="claude"):
+    """Rebuild a chat's command line to resume ``session`` as itself, with the same flags.
+
+    The old session flags, --fork-session and any initial prompt are dropped, so
+    the chat resumes as itself instead of forking again; --model and --effort
+    are replaced only when an override is given.
     """
-    try:
-        with open(os.path.expanduser(f"~/.claude/sessions/{pid}.json")) as f:
-            sid = json.load(f).get("sessionId", "")
-    except (OSError, ValueError, AttributeError):
-        sid = ""
-    if sid:
-        return sid
-    for flag in ("--resume", "-r"):
-        if flag in argv:
-            i = argv.index(flag)
-            if i + 1 < len(argv):
-                return argv[i + 1]
-    return ""
+    return harness.resume_argv(harness.get(name), argv, session, model, effort)
 
 
-def resume_argv(argv, session, model=None, effort=None):
-    """Rebuild the claude command line to resume ``session`` with the same flags.
-
-    The old --resume value (if any) and --fork-session are dropped, so the chat
-    resumes as itself instead of forking again; --model and --effort are replaced
-    only when an override is given.
-    """
-    out = [argv[0]]
-    i = 1
-    while i < len(argv):
-        a = argv[i]
-        has_value = i + 1 < len(argv) and not argv[i + 1].startswith("-")
-        if a in ("--resume", "-r"):
-            i += 2 if has_value else 1
-            continue
-        if a == "--fork-session":
-            i += 1
-            continue
-        if a in ("--model", "--effort") and ((a == "--model" and model) or (a == "--effort" and effort)):
-            i += 2 if has_value else 1
-            continue
-        out.append(a)
-        i += 1
-    out += ["--resume", session]
-    if model:
-        out += ["--model", model]
-    if effort:
-        out += ["--effort", effort]
-    return out
+def resume_command(cwd, argv, session, model=None, effort=None, name="claude", env=None):
+    """The shell line that resumes a chat in its folder, with its WORKDB_WORK kept."""
+    pre = [f"{k}={shlex.quote(v)}" for k, v in sorted((env or {}).items())]
+    return shlex.join(["cd", cwd]) + " && " + " ".join(pre + [shlex.join(resume_argv(argv, session, model, effort, name))])
 
 
 def run(block, note, model, effort, log):
@@ -85,12 +55,13 @@ def run(block, note, model, effort, log):
     st = core.chat_status(block)
     if st is None or not st["pid"] or not core.alive(st["pid"]):
         return False, f"{block}: no live Claude process in the pane"
-    pid = st["pid"]
+    pid, name = st["pid"], st["harness"]
     argv = argv_of(pid)
     cwd = cwd_of(pid)
-    session = session_id_of(pid, argv)
+    env = harness.environ_of(pid)
+    session = session_id_of(pid, argv, name)
     if not session:
-        return False, f"{block}: no session id found"
+        return False, f"{block}: no session id found for this {name} chat (agy has none before its first message)"
     if not core.wait_for(block, core.turn_ended(block), 3600):
         return False, f"{block}: turn did not end in 3600 s"
     if core.draft(block):
@@ -113,7 +84,7 @@ def run(block, note, model, effort, log):
                                  .get("foreground", {}).get("name") in SHELLS, 120, events=ev)
         if not gone:
             return False, f"{block}: did not exit in 120 s"
-        cmd = shlex.join(["cd", cwd]) + " && " + shlex.join(resume_argv(argv, session, model, effort))
+        cmd = resume_command(cwd, argv, session, model, effort, name, env)
         # The pane is a shell now, so the chat-idle check does not apply; the box and form checks do.
         ok, why = core.send(shell, cmd, log=log, need_idle=False)
         if not ok:
@@ -126,7 +97,7 @@ def run(block, note, model, effort, log):
     finally:
         ev.close()
     if not note:
-        return True, f"{shell}: restarted (session {session})"
+        return True, f"{shell}: restarted {name} chat (session {session})"
     ev = core.Events()  # opened before the send, so a fast reply is not missed
     try:
         ok, why = core.send(shell, note, log=log)

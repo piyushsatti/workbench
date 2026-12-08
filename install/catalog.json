@@ -308,7 +308,7 @@
     },
     "pi-ops": {
       "group": "agent",
-      "description": "pi-ops, the chat tools for Claude Code chats in Rex (start, restart, compact, broadcast, snapshot, resume) into ~/.local/bin",
+      "description": "pi-ops, the chat tools for Claude Code, grok and agy chats in Rex (start, restart, compact, broadcast, snapshot, resume) into ~/.local/bin",
       "requires": ["rex"],
       "macos": {},
       "ubuntu": {},

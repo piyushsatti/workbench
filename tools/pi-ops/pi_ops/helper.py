@@ -3,16 +3,23 @@
 Scope: Rex threads only; subagent helpers end with their run and need no close
 step. Titles are host:work (host from the config). Remote Control is on only for
 a work's main thread (--main). Status files are <status_dir>/<work>-status.md.
+
+Harnesses: Claude Code (default), grok or agy (``--harness``); the program run
+for each comes from the config's ``commands``. A grok or agy chat starts with
+``WORKDB_WORK=<work>`` in its environment, so a work board can bind it (neither
+takes a title); a grok chat also gets its session id set at start (``-s``).
 """
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import time
+import uuid
 from pathlib import Path
 
-from . import config, core
+from . import config, core, harness
 
 BRIEF_POINTER = "Your brief is in {brief}. Read it and carry it out; report to the status file named in it."
 
@@ -41,23 +48,27 @@ def title_of(work):
     return f"{core.cfg()['host']}:{work}"
 
 
-def start(work, brief, model, effort, main, log):
-    """Open a shell window, start claude in it, and hand it the brief file."""
+def start_command(name, work, model=None, effort=None, main=False, session=None):
+    """The shell line that starts a helper chat in harness ``name``."""
+    h = harness.get(name)
+    cmd = harness.start_argv(h, core.cfg()["commands"].get(name, name), title_of(work), model, effort, main, session)
+    env = f"WORKDB_WORK={shlex.quote(work)} " if name != "claude" else ""
+    return env + shlex.join(cmd)
+
+
+def start(work, brief, model, effort, main, log, name="claude"):
+    """Open a shell window, start the harness's chat in it, and hand it the brief file."""
     if not os.path.isfile(brief):
         return False, f"brief not found: {brief}", None
+    harness.get(name)
     title = title_of(work)
+    session = str(uuid.uuid4()) if name == "grok" else None
     block, window = core.start_window(title, core.cfg()["workdir"])
-    cmd = ["claude", "-n", title]
-    if model:
-        cmd += ["--model", model]
-    if effort:
-        cmd += ["--effort", effort]
-    if main:
-        cmd += ["--remote-control", title]
+    cmd = start_command(name, work, model, effort, main, session)
     ev = core.Events()
     try:
         # the new pane is a shell: the chat-idle check does not apply yet; box and form checks do
-        ok, why = core.send(block, " ".join(cmd), log=log, need_idle=False)
+        ok, why = core.send(block, cmd, log=log, need_idle=False)
         if not ok:
             return False, f"start command held: {why}", block
         outcome, why = core.wait_launch(block, ev, 180)
@@ -71,8 +82,9 @@ def start(work, brief, model, effort, main, log):
             return False, f"brief pointer held: {why}", block
     finally:
         ev.close()
-    pending_record("session-started", f"helper {title} started in {block}", "")
-    return True, f"{title} started in {block} (window {window}), brief {brief}", block
+    pending_record("session-started", f"helper {title} ({name}) started in {block}", "")
+    extra = f", session {session}" if session else ""
+    return True, f"{title} ({name}) started in {block} (window {window}{extra}), brief {brief}", block
 
 
 def read(block, work):

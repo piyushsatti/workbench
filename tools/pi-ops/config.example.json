@@ -6,6 +6,7 @@
   "pane_check": "~/.local/bin/rex-pane-check",
   "speaker": "This is the user.",
   "state_dir": "~/.local/state/pi-ops",
+  "commands": {"claude": "claude", "grok": "~/.grok/bin/grok", "agy": "agy"},
   "record_file": "",
   "resume": {
     "base_flags": ["--permission-mode", "auto"],

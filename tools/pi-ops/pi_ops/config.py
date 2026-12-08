@@ -17,6 +17,11 @@ DEFAULTS = {
     "pane_check": "~/.local/bin/rex-pane-check",  # a pane guard for sends, used when the file exists; "" turns it off
     "speaker": "",                  # first sentence of every message pi-ops writes to a chat, e.g. "This is the lead."
     "state_dir": "~/.local/state/pi-ops",
+    "commands": {                   # program run for each harness; a name on PATH or a path
+        "claude": "claude",
+        "grok": "grok",
+        "agy": "agy",
+    },
     "record_file": "",              # where broadcast and helper record lines go; default: <state_dir>/pending-records.jsonl
     "resume": {
         "base_flags": [],           # flags every resumed chat gets, e.g. ["--permission-mode", "auto"]
@@ -59,6 +64,7 @@ def load(path=None, environ=None):
         cfg[key] = _expand(cfg[key])
     cfg["status_dir"] = _expand(cfg["status_dir"].replace("{workdir}", cfg["workdir"]))
     cfg["quotes"] = {k: _expand(v) for k, v in cfg["quotes"].items()}
+    cfg["commands"] = {k: _expand(v) for k, v in cfg["commands"].items()}
     cfg["host"] = cfg["host"] or socket.gethostname().split(".")[0]
     cfg["protected"] = set(cfg["protected"]) | set(filter(None, environ.get("PI_OPS_PROTECTED", "").split(",")))
     cfg["record_file"] = cfg["record_file"] or os.path.join(cfg["state_dir"], "pending-records.jsonl")

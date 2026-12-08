@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pi-ops: chat tools for Claude Code chats in Rex (compact, helper, restart, sweep, broadcast, status, watch, quotes, snapshot, resume).
+"""pi-ops: chat tools for Claude Code, grok and agy chats in Rex (compact, helper, restart, sweep, broadcast, status, watch, quotes, snapshot, resume).
 
 Installed as ~/.local/bin/pi-ops with its package in ~/.local/share/pi-ops/pi_ops (workbench deploy, or
 `workbench install --pick pi-ops`). Settings: ~/.config/pi-ops/config.json (see config.example.json).
@@ -52,6 +52,8 @@ def main(argv=None):
     hst.add_argument("--model")
     hst.add_argument("--effort")
     hst.add_argument("--main", action="store_true", help="a work's main thread: Remote Control on")
+    hst.add_argument("--harness", choices=["claude", "grok", "agy"], default="claude",
+                     help="the CLI the chat runs (default claude)")
     hrd = hs.add_parser("read")
     hrd.add_argument("block")
     hrd.add_argument("--work", help="work name, to read its status file")
@@ -120,7 +122,7 @@ def main(argv=None):
             ok, line = compact.run(a.block, a.focus, a.cont, a.handoff, log)
             out(ok, line)
         elif a.cmd == "helper" and a.verb == "start":
-            ok, line, _ = helper.start(a.work, a.brief, a.model, a.effort, a.main, log)
+            ok, line, _ = helper.start(a.work, a.brief, a.model, a.effort, a.main, log, a.harness)
             out(ok, line)
         elif a.cmd == "helper" and a.verb == "read":
             log(helper.read(a.block, a.work), out=True)

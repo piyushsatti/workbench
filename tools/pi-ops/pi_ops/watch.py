@@ -31,7 +31,7 @@ def run(block, expect, stall, deadline, log):
             got = ev.next_block_event(block, min(30, max(1, end - time.monotonic())))
             if got and got[0] == "program_status_changed":
                 rec = (got[1].get("record") or {})
-                if rec.get("app") == "claude-code" and "id" not in rec:
+                if core.own_record(rec):
                     seen_working = seen_working or rec.get("state") == "working"
                     if not expect and seen_working and rec.get("state") in core.READY:
                         return "done", f"{block} went from working to {rec.get('state')}"

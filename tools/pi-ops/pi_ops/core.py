@@ -1,5 +1,8 @@
 """rex-core: one answer to "can I send to this chat now?", shared by every pi-ops tool.
 
+Works for every harness in harness.py (Claude Code, grok, agy): Rex reports
+each one's turn state; the input box is read per harness.
+
 Scope of addressing: every call uses Rex's default session, the one that holds
 ``$REX_BLOCK`` (the caller's own pane), unless ``--session`` names another.
 
@@ -27,7 +30,7 @@ import subprocess
 import sys
 import time
 
-from . import config
+from . import config, harness
 
 READY = ("done", "idle")
 # The settings (config.load()); the pi-ops entry sets it, and cfg() loads it on first use otherwise.
@@ -36,7 +39,10 @@ CONFIG = None
 # Set by the pi-ops entry from --session; a chat in another session is reached only when named.
 SESSION = ""
 EVENTS_CAP = 28800  # seconds (8 h): the stream stops at this lifetime even if its owner is gone; EOF then waits out the deadline
-FORM_MARKERS = ("Esc to cancel", "Enter to select", "Do you want to proceed?", "Yes, I trust this folder")
+FORM_MARKERS = ("Esc to cancel", "Enter to select", "Do you want to proceed?", "Yes, I trust this folder",
+                "Do you trust the contents of this directory?")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+BORDER = re.compile(r"^\s*(?:[─━╌╰└┗]|-{5,})")
 
 
 def cfg():
@@ -126,22 +132,28 @@ def program_records(block):
     return (data or {}).get("records", [])
 
 
+def own_record(rec):
+    """True when a program_status record is a chat's own turn state (a known harness, no task ``id``)."""
+    return harness.of_app(rec.get("app")) is not None and not rec.get("id")
+
+
 def chat_status(block):
-    """Return the chat's own claude-code status: dict(state, pid) or None.
+    """Return the chat's own status: dict(state, pid, harness) or None.
 
     The chat's own record has no ``id``; records with an ``id`` are background
     tasks and are not the chat's turn state.
     """
     for rec in program_records(block):
-        if rec.get("app") == "claude-code" and "id" not in rec:
-            return {"state": rec.get("state"), "pid": (rec.get("owner") or {}).get("pid")}
+        if own_record(rec):
+            return {"state": rec.get("state"), "pid": (rec.get("owner") or {}).get("pid"),
+                    "harness": harness.of_app(rec["app"]).name}
     return None
 
 
 def background_busy(block, pid):
     """True while one of this chat's own background tasks is working or blocked."""
     return any(
-        r.get("id") and r.get("app") == "claude-code" and r.get("state") in ("working", "blocked")
+        r.get("id") and harness.of_app(r.get("app")) and r.get("state") in ("working", "blocked")
         and (r.get("owner") or {}).get("pid") == pid
         for r in program_records(block)
     )
@@ -153,35 +165,53 @@ def state_of(block):
     return st["state"] if st else "none"
 
 
-def draft(block):
+def _plain(line, placeholders=()):
+    """A styled screen line as the text it shows, with placeholder runs removed."""
+    for pattern in placeholders:
+        line = pattern.sub("", line)
+    # cursor-forward (ESC [ n C) is a run of spaces on screen, not nothing
+    line = re.sub(r"\x1b\[(\d*)C", lambda m: " " * int(m.group(1) or 1), line)
+    return ANSI.sub("", line).replace("\r", "").replace("\xa0", " ")
+
+
+def draft(block, name=None):
     """Return text typed in the chat's input box, or '' when the box holds nothing typed.
 
-    Dim runs (SGR 2) are Claude Code's placeholders and suggestions and are dropped.
-    Continuation lines run until the box's bottom border.
+    ``name`` is the harness; by default it is read from the chat's status (Claude
+    Code when none shows). Placeholders and suggestions are dropped (dim runs;
+    agy's grey ones). Continuation lines run until the box's bottom border; box
+    sides are not text.
     """
+    if name is None:
+        st = chat_status(block)
+        name = st["harness"] if st else "claude"
+    h = harness.get(name)
     screen = rex("capture", *session_args(), "-b", block, "--format=vt").stdout.splitlines()
     for i in range(len(screen) - 1, -1, -1):
-        if "❯" in screen[i]:
-            parts = [screen[i].split("❯", 1)[1]]
-            for line in screen[i + 1:i + 6]:
-                if re.match(r"^\s*[─━╌-]{5,}", re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", line)):
-                    break
-                parts.append(line)
-            text = "\n".join(parts)
-            text = re.sub(r"\x1b\[2m.*?\x1b\[(?:0|22)m", "", text, flags=re.DOTALL)
-            # cursor-forward (ESC [ n C) is a run of spaces on screen, not nothing
-            text = re.sub(r"\x1b\[(\d*)C", lambda m: " " * int(m.group(1) or 1), text)
-            text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\r", "", text)
-            return text.replace("\xa0", " ").strip()
+        m = h.prompt.search(_plain(screen[i], h.placeholders))
+        if not m:
+            continue
+        parts = [m.group(1)]
+        for line in screen[i + 1:i + 6]:
+            if BORDER.match(_plain(line)):  # a rule may be drawn in a placeholder's colour
+                break
+            text = _plain(line, h.placeholders)
+            parts.append(re.sub(r"^\s*[│┃]|[│┃]\s*$", "", text))
+        return "\n".join(p.rstrip() for p in parts).strip()
     return ""
 
 
 def prompt_showing(block):
     """Return the reason a permission, trust or question form shows, or '' when none does.
 
-    Uses the pane guard's classifier when installed (exit 1 holds, exit 2 cannot
-    read), and always the question-form footer Claude Code draws.
+    A chat whose own status is ``blocked`` (every harness reports a trust or
+    permission prompt so) holds. Also uses the pane guard's classifier when
+    installed (exit 1 holds, exit 2 cannot read), and always the form footers
+    the harnesses draw.
     """
+    st = chat_status(block)
+    if st and st["state"] == "blocked":
+        return "the chat is blocked at a prompt"
     shot = rex("capture", *session_args(), "-b", block).stdout
     tail = shot.splitlines()[-25:]
     if any(m in line for line in tail for m in FORM_MARKERS):
@@ -399,7 +429,7 @@ def own_state_events(ev, block, timeout, pred=lambda rec: True):
             return None
         name, payload = got
         rec = payload.get("record") or {}
-        if name == "program_status_changed" and rec.get("app") == "claude-code" and "id" not in rec and pred(rec):
+        if name == "program_status_changed" and own_record(rec) and pred(rec):
             return rec
     return None
 
