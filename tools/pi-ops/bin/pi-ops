@@ -78,7 +78,7 @@ def main(argv=None):
     b = sub.add_parser("broadcast", help="send one rule to each named chat")
     b.add_argument("--rule", required=True, help="file holding the rule text")
     b.add_argument("--given-at", required=True, help="when the user gave the rule, e.g. 2026-12-07T06:00Z")
-    b.add_argument("--to", nargs="+", required=True)
+    b.add_argument("--to", nargs="+", required=True, help="pane ids or chat titles")
     b.add_argument("--close-forms", action="store_true")
     b.add_argument("--record", action="store_true", help="append a record line to the configured record file")
 

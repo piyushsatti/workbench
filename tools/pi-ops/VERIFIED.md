@@ -31,6 +31,7 @@ Harnesses, 2026-12-08 (grok 1.0.106 with its fast model, agy 1.5.25 at low effor
 | 2026-12-08 03:14 | all | `helper close` (four test chats) | ok |
 | 2026-12-08 04:18 | grok | `helper start` in an untrusted folder (trust prompt) | ok: held for the 30 s a form must stay, then failed with "stopped at a form"; its window was closed and no grok process was left |
 | 2026-12-08 04:19 | agy | `helper start` (agy 1.5.26) | ok: ready, brief pointer sent |
+| 2026-12-10 00:20 | claude | `broadcast --to` with a chat title (lookup only: the named chat was working, so nothing was sent) | ok: 22 running chats in 6 Rex sessions listed by title in 2 s; the title resolved to its pane, and the send was held as "chat is working, not idle"; an unknown title was reported as no running chat |
 
 A trust prompt shows in Rex as state `blocked` for grok (seen live when it was started in an untrusted folder); pi-ops holds every send to a blocked chat. The same for agy was not seen live (agy's folder was trusted).
 

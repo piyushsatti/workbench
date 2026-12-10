@@ -425,6 +425,62 @@ class BroadcastTests(Base):
         self.assertIn("protected", results[0][2])
         self.assertIn("held", results[1][2])
 
+    def test_a_title_is_resolved_to_its_pane_and_session(self):
+        seen = []
+
+        def fake_send(block, text, log=None, need_idle=True, submit=True):
+            seen.append((core.SESSION, block))
+            return False, "chat is working, not idle"
+
+        panes = {"box:alpha": [("session:a", BLOCK)], "box:twin": [("session:a", BLOCK), ("session:b", "block:9")]}
+        with mock.patch.object(core, "Events", return_value=mock.MagicMock()), \
+                mock.patch.object(core, "panes_by_title", return_value=panes) as lookup, \
+                mock.patch.object(core, "send", side_effect=fake_send):
+            results = broadcast.run(["box:alpha", "box:twin", "box:alpha"], "rule", "now", False, self.log)
+        self.assertEqual(seen, [("session:a", BLOCK), ("session:a", BLOCK)])
+        self.assertEqual(results[0][0], f"box:alpha ({BLOCK})")
+        self.assertIn("2 running chats are titled", results[1][2])
+        self.assertEqual(lookup.call_count, 1)
+        self.assertEqual(core.SESSION, "")
+
+    def test_an_unknown_name_is_reported_and_a_wrong_pane_id_too(self):
+        with mock.patch.object(core, "Events", return_value=mock.MagicMock()), \
+                mock.patch.object(core, "panes_by_title", return_value={}), \
+                mock.patch.object(core, "state_of", return_value="none"):
+            results = broadcast.run(["box:nobody", "block:gone"], "rule", "now", False, self.log)
+        self.assertEqual(results[0][:2], ("box:nobody", False))
+        self.assertIn("no running chat is titled 'box:nobody'", results[0][2])
+        self.assertIn("no chat found in this pane", results[1][2])
+
+    def test_a_short_pane_id_with_a_chat_is_passed_on(self):
+        with mock.patch.object(core, "Events", return_value=mock.MagicMock()), \
+                mock.patch.object(core, "panes_by_title", return_value={}), \
+                mock.patch.object(core, "state_of", return_value="idle"), \
+                mock.patch.object(core, "send", return_value=(False, "a question form is showing")) as send:
+            results = broadcast.run(["c0159"], "rule", "now", False, self.log)
+        self.assertEqual(send.call_args[0][0], "c0159")
+        self.assertEqual(results[0][:2], ("c0159", False))
+
+    def test_titles_come_from_the_chats_of_every_session(self):
+        answers = {("session", "list", "--json"): {"sessions": [{"session_id": "session:a"}, {"session_id": "session:b"}]},
+                   ("block", "ls", "-s", "session:a", "--json"): {"blocks": [{"block_id": BLOCK}, {"block_id": "block:sh"}]},
+                   ("block", "ls", "-s", "session:b", "--json"): {"blocks": [{"block_id": "block:9"}]},
+                   ("block", "call", "-s", "session:a", "-b", BLOCK, "program_status"):
+                       {"records": [{"app": "claude-code", "state": "idle", "owner": {"pid": 11}},
+                                    {"app": "claude-code", "id": "task", "state": "working", "owner": {"pid": 11}}]},
+                   ("block", "call", "-s", "session:a", "-b", "block:sh", "program_status"): {"records": []},
+                   ("block", "call", "-s", "session:b", "-b", "block:9", "program_status"):
+                       {"records": [{"app": "claude-code", "state": "done", "owner": {"pid": 12}}]}}
+        with mock.patch.object(core, "rex_json", side_effect=lambda *a, **k: answers.get(a)), \
+                mock.patch.object(core, "chat_title", side_effect=lambda pid, name: {11: "box:alpha", 12: ""}[pid]):
+            self.assertEqual(core.panes_by_title(), {"box:alpha": [("session:a", BLOCK)]})
+
+    def test_a_claude_chat_title_is_read_from_its_session_file(self):
+        (self.dir / "12.json").write_text(json.dumps({"pid": 12, "name": "box:alpha"}))
+        self.assertEqual(core.chat_title(12, "claude", sessions_dir=str(self.dir)), "box:alpha")
+        self.assertEqual(core.chat_title(13, "claude", sessions_dir=str(self.dir), proc=str(self.dir)), "")
+        self.assertEqual(core.chat_title(None, "claude"), "")
+
 
 class SweepTests(Base):
     def test_rename_sends_the_title(self):

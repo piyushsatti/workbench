@@ -38,7 +38,7 @@ workbench install --pick pi-ops-boot    # Linux: also the snapshot timer and the
 | `pi-ops compact BLOCK --focus TEXT --continue TEXT [--handoff TEXT]` | Claude Code only. Sends `/compact <focus>` (400 characters at most), queues the continuation behind it, and checks the transcript shows the continuation ran. |
 | `pi-ops sweep rename --map FILE` | Sends `/rename` to each chat in a `{block: title}` file. |
 | `pi-ops sweep stale [--days N]` | Lists transcripts under `~/.claude/projects` untouched for N days. Read-only. |
-| `pi-ops broadcast --rule FILE --given-at TIME --to BLOCK ... [--close-forms] [--record]` | Sends one rule to each chat and ticks each one that starts working on it. |
+| `pi-ops broadcast --rule FILE --given-at TIME --to BLOCK\|TITLE ... [--close-forms] [--record]` | Sends one rule to each chat and ticks each one that starts working on it. A chat is named by its pane id, or by its title, which is looked up in every Rex session and must name one running chat. |
 | `pi-ops status` | The "Waiting on the user" section of every `<status_dir>/*-status.md`. |
 | `pi-ops watch BLOCK [--expect TEXT] [--stall 20m] [--deadline 6h]` | Reports when a pane's job finishes, or when its screen stops changing. |
 | `pi-ops quotes [--work W] [--rec R]` | Runs a configured quote checker with this machine's paths. |

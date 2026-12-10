@@ -151,6 +151,48 @@ def chat_status(block):
     return None
 
 
+def chat_title(pid, name, sessions_dir="~/.claude/sessions", proc="/proc"):
+    """Return the title of the running chat with process id ``pid`` (harness ``name``), or '' when it has none.
+
+    Claude Code keeps the live title (a /rename included) in its session file, with the ``-n`` it was started
+    with as the fallback; grok and agy take no title, so theirs is ``<host>:<WORKDB_WORK>``, as in the snapshot.
+    """
+    if not pid:
+        return ""
+    if name == "claude":
+        try:
+            with open(os.path.join(os.path.expanduser(sessions_dir), f"{pid}.json"), encoding="utf8") as handle:
+                title = json.load(handle).get("name") or ""
+        except (OSError, ValueError):
+            title = ""
+        if title:
+            return title
+        try:
+            with open(f"{proc}/{pid}/cmdline", "rb") as handle:
+                argv = [a.decode(errors="replace") for a in handle.read().split(b"\0") if a]
+        except OSError:
+            return ""
+        return next((argv[i + 1] for i, a in enumerate(argv[:-1]) if a in ("-n", "--name")), "")
+    work = harness.environ_of(pid).get("WORKDB_WORK")
+    return f"{cfg()['host']}:{work}" if work else ""
+
+
+def panes_by_title():
+    """Return {title: [(session id, block), ...]} for the chats running in every Rex session."""
+    found = {}
+    for session in (rex_json("session", "list", "--json") or {}).get("sessions", []):
+        sid = session.get("session_id")
+        for entry in (rex_json("block", "ls", "-s", sid, "--json") or {}).get("blocks", []):
+            block = entry.get("block_id")
+            data = rex_json("block", "call", "-s", sid, "-b", block, "program_status") or {}
+            for rec in data.get("records", []):
+                if own_record(rec):
+                    title = chat_title((rec.get("owner") or {}).get("pid"), harness.of_app(rec["app"]).name)
+                    if title:
+                        found.setdefault(title, []).append((sid, block))
+    return found
+
+
 def background_busy(block, pid):
     """True while one of this chat's own background tasks is working or blocked."""
     return any(
@@ -236,6 +278,8 @@ def ready_to_send(block, need_idle=True):
     """
     protect(block)
     st = state_of(block)
+    if need_idle and st == "none":
+        return "no chat found in this pane (a wrong pane id, or a pane of another Rex session: name it with --session)"
     if need_idle and st not in READY:
         return f"chat is {st}, not idle"
     if (typed := draft(block)):
