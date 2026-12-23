@@ -3,11 +3,6 @@
   "owner": "piyushsatti",
   "plugins": [
     {
-      "name": "observational-memory",
-      "github": "piyushsatti/observational-memory",
-      "sha": "6ff3fee65028ed6b07948527c3d9878cdd155fe8"
-    },
-    {
       "name": "rpctool",
       "github": "piyushsatti/rpctool",
       "sha": null
@@ -25,11 +20,6 @@
     {
       "name": "agent-tmux",
       "path": "tools/agent-tmux"
-    },
-    {
-      "name": "ponytail",
-      "github": "DietrichGebert/ponytail",
-      "sha": "16352ac229eb08a9598dcae48fe9f2b342567d86"
     }
   ]
 }

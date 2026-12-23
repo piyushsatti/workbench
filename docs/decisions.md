@@ -8,7 +8,7 @@ What is decided now. When a decision changes, edit it here in place; git is the 
 - Workbench knows nothing about the knowledge base: no rulebooks, no notes paths. Those are added by hand per machine, outside workbench.
 - The separate `agents` repo folds into `agent/`; `~/.agents` is a deploy target, not a checkout. Its `bin/sync-skills.sh` is retired: `scripts/deploy_agent.py` is the one deployer.
 - Plugins leave for their own repo, `pi-plugins`, keeping the marketplace name `pi`. Until that move (the user's go-ahead), the catalog files, `plugins.json`, `CONVENTIONS.md` and the plugin scripts stay here.
-- A separate repo is only for something another person could install. Four are plugins in the `pi` marketplace, each a sibling in `~/Source`: observational-memory, rpctool, agent-coop and ordinator. A fifth, agent-tmux, is a `pi` plugin too but stays in `tools/agent-tmux` (its `plugins.json` entry has a `path`, and the catalogs point at that folder). No nested repos, submodules or gitlinks in workbench.
+- A separate repo is only for something another person could install. Three are plugins in the `pi` marketplace, each a sibling in `~/Source`: rpctool, agent-coop and ordinator. A fourth, agent-tmux, is a `pi` plugin too but stays in `tools/agent-tmux` (its `plugins.json` entry has a `path`, and the catalogs point at that folder). No nested repos, submodules or gitlinks in workbench.
 - Folders are lowercase.
 
 | Folder | Holds |
@@ -35,10 +35,11 @@ What is decided now. When a decision changes, edit it here in place; git is the 
 - `plugins.json` lists each plugin, its GitHub repo and an optional `sha` pin. `scripts/write_catalogs.py` writes the Claude Code and Codex catalogs at the repo root. Cursor only resolves catalog paths inside the catalog's repo, so there is no Cursor catalog and no copies: Cursor users add each plugin repo directly.
 - Plugin data lives in `~/.local/state/<plugin>/`, never `~/.pi/`. An existing `~/.pi/` is never touched.
 - Installed identifiers change only on an exact value from the maintainer. Moving a plugin from an older marketplace to `@pi` means a reinstall, a data copy and permission updates on every machine, so each move needs its own go-ahead.
+- observational-memory and ponytail are out of the catalog since 2026-12-22, until the setup is clean and well organized. They may come back later. Only the listing went: the plugins and their repos stay as they are.
 
 ## What each piece is
 
-- **observational-memory**: plain hooks (a plugin module in OpenCode), works in all four harnesses, on from install in `both` mode.
+- **observational-memory** (not in the catalog for now): plain hooks (a plugin module in OpenCode), works in all four harnesses, on from install in `both` mode.
 - **rpctool** (`rpctool@pi`): runs tool calls, including remote execution.
 - **ordinator**: owns orchestration-shaped work, including pm and tm as internals (in ordinator's `internal/`). Review capabilities stay with the crucible skill.
 - **agent-coop**: human↔harness coordination (a shared document-review surface), separate from ordinator and from `workspaces`, which only gates where a harness may launch.

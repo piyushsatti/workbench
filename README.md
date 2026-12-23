@@ -41,7 +41,6 @@ This copies the agent layer (rules, skills, subagents) to where Claude Code, Cod
 
 The marketplace isn't open yet. It will carry:
 
-- **observational-memory**: an observer model takes notes while a session runs, and puts them back after the context is compacted.
 - **rpctool**: shrinks huge tool output to its head and tail, and runs commands on allowlisted machines over ssh.
 - **agent-coop**: a browser page where you edit and comment on a document, and the agent picks up your changes.
 - **ordinator**: runs a fleet of agent sessions, one per ticket, each taking it to a draft pull request.
